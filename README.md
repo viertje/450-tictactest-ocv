@@ -29,5 +29,6 @@ jeweiligen Lauf. Der Verlauf der Coverage steht auf https://viertje.github.io/45
 | `docs/Testkonzept.md` | Testziele, Teststrategie, Testfälle, offene Punkte |
 | `docs/CI-CD-Pipeline.md` | die GitHub-Actions-Workflows |
 | `docs/DevContainer-Versioning.md` | Dev-Container-Image und seine Versionierung |
+| `docs/environments.md` | Umgebungskonzept: dev, staging, prod, Promotion, Hotfix und Rollback |
 | `RELEASE.md` | Release-Prozess und Versionierung |
 | `CHANGELOG.md` | Änderungen pro Version |
