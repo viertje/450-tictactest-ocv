@@ -489,6 +489,59 @@ Staging behält deshalb `name_prefix = "tictactest"`. Die Zuordnung zur Umgebung
 
 ---
 
+### 6.3 prod aufbauen und Isolation nachweisen
+
+**prod aufbauen.** Das Root `infra/envs/prod` ruft dasselbe Modul auf wie staging. Es unterscheidet sich nur in den Werten:
+
+| | staging | prod |
+|---|---|---|
+| Ordner und State | `infra/envs/staging` | `infra/envs/prod` (eigene State-Datei) |
+| `name_prefix` | `tictactest` (ursprüngliche Namen) | `tictactest-prod` |
+| Tag `Environment` | `staging` | `prod` |
+| SSH (Port 22) | nur über `ssh_allowed_cidrs`, standardmässig zu | fest geschlossen, nicht als Variable (eine `.tfvars`-Datei kann ihn nicht öffnen) |
+| SSH-Schlüssel | `~/.ssh/tictactest-aws` | eigener Schlüssel `~/.ssh/tictactest-prod` |
+
+Die Ressourcen sind nur einmal beschrieben, im Modul. Die beiden Roots enthalten Provider, Aufruf des Moduls und die Ausgaben. Eine Änderung am Modul wirkt auf beide Umgebungen, bleibt aber eine bewusste Aktion pro Ordner (`tofu apply` in der jeweiligen Umgebung).
+
+Danach wurde der aktuelle Release **1.1.4 von Hand** auf prod deployt: `.\scripts\deploy-manual.ps1 -Version 1.1.4 -Environment prod`. Beide Umgebungen melden danach die Version 1.1.4, die Adressen unterscheiden sich:
+
+- staging: `http://tictactest-frontend-<Konto-ID>.s3-website-…`
+- prod: `http://tictactest-prod-frontend-<Konto-ID>.s3-website-…`
+
+**Isolation: staging abbauen und neu aufbauen, während prod läuft.** In einem zweiten Terminal prüfte ein Skript alle 5 Sekunden die Versionsabfrage und das Frontend von prod sowie das Frontend von staging (Log `isolation-proof.log`). Im ersten Terminal wurde in `infra/envs/staging` `tofu destroy` und danach `tofu apply` ausgeführt, anschliessend Release 1.1.4 wieder deployt.
+
+```text
+16:12:22  prod version=1.1.4  prod frontend=200  staging frontend=200
+16:12:28  prod version=1.1.4  prod frontend=200  staging frontend=200
+16:12:33  prod version=1.1.4  prod frontend=200  staging frontend=NO ANSWER   <- staging wird abgebaut
+   ...
+16:17:37  prod version=1.1.4  prod frontend=200  staging frontend=NO ANSWER
+16:17:42  prod version=1.1.4  prod frontend=200  staging frontend=200         <- staging wieder da
+16:17:48  prod version=1.1.4  prod frontend=200  staging frontend=200
+```
+
+| Beobachtung | Ergebnis |
+|---|---|
+| staging | ca. 5 Minuten nicht erreichbar (16:12:33 bis 16:17:42), danach wieder mit Version 1.1.4 |
+| prod Frontend | in der ganzen Zeit `200` |
+| prod Versionsabfrage | in der ganzen Zeit `1.1.4`, mit **einer** Ausnahme: um 16:15:16 antwortete sie einmal nicht innerhalb von 5 Sekunden. Beim nächsten Check, 5 Sekunden später, war sie wieder da. |
+
+Die eine Ausnahme wurde geprüft: Auf der prod-Instanz lief seit dem Start (14:38 UTC) alles unverändert. nginx ist seit 14:39 UTC aktiv, der Dienst seit dem Deployment um 14:59 UTC. Beides liegt vor 15:15 UTC (= 16:15 Ortszeit). Die Instanz und die Dienste wurden also nicht neu gestartet. Wir werten die Ausnahme als einzelnen Netzwerk-Timeout. Staging und prod teilen keine Ressourcen, ein Zusammenhang ist nicht erkennbar, aber aus dem Log allein auch nicht auszuschliessen.
+
+**Was sich nach dem Neuaufbau von staging geändert hat**
+
+| Wert | Nach dem Neuaufbau |
+|---|---|
+| Elastic IP, Instanz-ID | neu (die Instanz und die IP wurden neu erstellt) |
+| `console_url`, `version_url` | neu (enthalten die IP) |
+| Frontend-URL (`game_url`), Bucket-Namen | **gleich** (Bucket-Namen hängen nur von `name_prefix` und der Konto-ID ab) |
+| Jar auf der Instanz | weg, Release 1.1.4 musste neu deployt werden |
+| GitHub-Variablen (Instanz-ID, Versions-URL) | **veraltet**, müssen neu gesetzt werden (siehe Abschnitt 7) |
+
+**Beobachtung beim ersten Deployment auf eine neue Instanz.** Der erste Versuch, 1.1.4 auf das neue staging zu deployen, schlug fehl: `tictactest-deploy: No such file or directory` (Exit 127). Der SSM-Agent nimmt Befehle schon an, bevor das First-Boot-Skript (`user_data`) fertig ist, und das Deploy-Skript wird erst am Ende von `user_data` installiert. Nach ein paar Minuten und einem zweiten Aufruf klappte das Deployment. Für die Pipeline heisst das: Direkt nach `tofu apply` muss man warten oder das Deployment wiederholen.
+
+---
+
 ---
 
 ## Checkliste
