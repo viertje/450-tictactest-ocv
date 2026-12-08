@@ -11,9 +11,8 @@ variable "instance_type" {
 }
 
 variable "name_prefix" {
-  description = "Prefix for the names of all created resources."
+  description = "Prefix for the names of all created resources (key pair, security group, buckets, Name tags). Must differ per environment. Bucket names are derived from it and are part of the frontend URL."
   type        = string
-  default     = "tictactest"
 }
 
 variable "public_key_path" {

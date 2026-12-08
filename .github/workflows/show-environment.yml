@@ -1,0 +1,39 @@
+name: Show environment
+
+# Shows what GitHub Environments do: the SAME job, started with environment staging or prod,
+# sees the variables of that environment. Prints variables only, never secrets.
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Environment to show'
+        type: choice
+        options:
+          - staging
+          - prod
+        default: staging
+
+jobs:
+  show:
+    name: Show ${{ inputs.environment }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    environment:
+      name: ${{ inputs.environment }}
+      url: ${{ vars.FRONTEND_URL }}
+    env:
+      TARGET_ENVIRONMENT: ${{ inputs.environment }}
+      INSTANCE_ID: ${{ vars.INSTANCE_ID }}
+      ARTIFACT_BUCKET: ${{ vars.ARTIFACT_BUCKET }}
+      FRONTEND_BUCKET: ${{ vars.FRONTEND_BUCKET }}
+      VERSION_URL: ${{ vars.VERSION_URL }}
+      FRONTEND_URL: ${{ vars.FRONTEND_URL }}
+    steps:
+      - name: Print the variables of this environment
+        run: |
+          echo "environment:     $TARGET_ENVIRONMENT"
+          echo "INSTANCE_ID:     $INSTANCE_ID"
+          echo "ARTIFACT_BUCKET: $ARTIFACT_BUCKET"
+          echo "FRONTEND_BUCKET: $FRONTEND_BUCKET"
+          echo "VERSION_URL:     $VERSION_URL"
+          echo "FRONTEND_URL:    $FRONTEND_URL"

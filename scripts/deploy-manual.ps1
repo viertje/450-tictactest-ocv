@@ -1,11 +1,15 @@
 # Deploys one published release BY HAND, with exactly the steps the pipeline (deploy.yml)
 # runs later. Needs: the lab running, `aws-school` active in this terminal, gh (signed in), tofu.
 #
-# Usage:  .\scripts\deploy-manual.ps1 -Version 1.1.0
+# Usage:  .\scripts\deploy-manual.ps1 -Version 1.1.0                      (staging, the default)
+#         .\scripts\deploy-manual.ps1 -Version 1.1.4 -Environment prod
 #         .\scripts\deploy-manual.ps1 -Version 1.2.0 -SkipBackend      (frontend only)
+# The environment decides which OpenTofu state (infra/envs/<environment>) the addresses
+# and names are read from.
 param(
     [Parameter(Mandatory = $true)][string]$Version,
-    [string]$InfraDir = "$PSScriptRoot\..\infra",
+    [ValidateSet("staging", "prod")][string]$Environment = "staging",
+    [string]$InfraDir = "$PSScriptRoot\..\infra\envs\$Environment",
     [string]$Repo = "viertje/450-tictactest-ocv",
     [switch]$SkipBackend,
     [switch]$SkipFrontend
@@ -28,7 +32,8 @@ if ($LASTEXITCODE -ne 0 -or $arn -notmatch 'voclabs') {
     throw "Not signed in to the Learner Lab (got: '$arn'). Run aws-school in this terminal first, then try again."
 }
 
-# 1. Addresses and names come from the infrastructure (OpenTofu outputs).
+# 1. Addresses and names come from the infrastructure (OpenTofu outputs of THIS environment).
+Write-Host "Deploying $Version to $($Environment.ToUpper()) (state: $InfraDir)"
 $out = tofu "-chdir=$InfraDir" output -json | ConvertFrom-Json
 $instanceId = $out.instance_id.value
 $artifactBucket = $out.artifact_bucket.value

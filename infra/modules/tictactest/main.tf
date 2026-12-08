@@ -1,24 +1,10 @@
+# Module: one complete TicTacTest environment (instance, network, buckets, config).
+# It is called once per environment from infra/envs/<environment>/. The provider and its
+# default tags (Project, ManagedBy, Environment) are configured there, not here.
 terraform {
-  required_version = ">= 1.6.0"
-
   required_providers {
     aws = {
-      source  = "hashicorp/aws"
-      version = "~> 5.0"
-    }
-  }
-}
-
-# Provider: the link between OpenTofu and AWS.
-# Credentials are NOT configured here; they come from the environment
-# (AWS_SHARED_CREDENTIALS_FILE / AWS_CONFIG_FILE, see aws-school).
-provider "aws" {
-  region = var.region
-
-  default_tags {
-    tags = {
-      Project   = "TicTacTest"
-      ManagedBy = "OpenTofu"
+      source = "hashicorp/aws"
     }
   }
 }
