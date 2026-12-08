@@ -580,6 +580,6 @@ steht in [`deployment.md`](deployment.md).
 - [x] Bestehende Umgebung als staging übernommen, `tofu plan` vorher geprüft, keine Neuerstellung (6.2)
 - [x] Getrennter State, Namen und Tags zeigen die Umgebung, Ressourcen nur einmal beschrieben (6.1, 6.3)
 - [x] Isolation nachgewiesen: staging neu aufgebaut, prod lief weiter (6.3)
-- [ ] GitHub Environments mit Variablen pro Umgebung, gleiche Namen in beiden (7), Läufe von `show-environment.yml` verlinkt
+- [x] GitHub Environments mit Variablen pro Umgebung, gleiche Namen in beiden (7), Läufe von `show-environment.yml` verlinkt
 - [ ] Release deployt automatisch nach staging, mit den Werten von staging (7)
 - [ ] Keine Zugangsdaten, keine State-Dateien im Repository

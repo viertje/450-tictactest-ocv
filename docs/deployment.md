@@ -198,7 +198,7 @@ stillschweigend der alte Repository-Wert verwendet. Ohne die alten Werte bricht 
   First-Boot-Skript noch läuft (siehe `environments.md`, Abschnitt 6.3). Ein paar Minuten warten, dann wiederholen.
 
 **Nachweis: derselbe Job, andere Werte.** Der Workflow `show-environment.yml` (Start von Hand mit Auswahl der Umgebung) gibt
-nur Variablen aus, keine Secrets. Läufe: staging _(Link oder Screenshot eintragen)_, prod _(Link oder Screenshot eintragen)_.
+nur Variablen aus, keine Secrets. Läufe: [staging](https://github.com/viertje/450-tictactest-ocv/actions/runs/48094421960) (Job «Show staging», Umgebungs-URL `tictactest-frontend-…`), [prod](https://github.com/viertje/450-tictactest-ocv/actions/runs/48094441893) (Job «Show prod», Umgebungs-URL `tictactest-prod-frontend-…`).
 
 ## Änderungen zwischen Releases erkennen (Auftrag 3, Teil 2)
 
