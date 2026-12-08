@@ -157,6 +157,49 @@ IAM-Rolle, deren Vertrauensrichtlinie auf Repository, Branch oder Environment
 eingeschränkt ist. Es gibt keine gespeicherten, langlebigen Schlüssel. Im Learner Lab
 geht das nicht, weil dort keine IAM-Rollen erstellt werden dürfen.
 
+## GitHub Environments: Secrets-Konzept für staging und prod (Auftrag 324-2, Teil 4)
+
+Die Pipeline muss wissen, **wohin** sie deployt. Dafür gibt es die GitHub Environments
+`staging` und `prod`. Ein Job, der `environment: staging` angibt, sieht nur die Variablen
+und Secrets von staging. Gibt es einen Namen im Repository und im Environment, gilt der Wert
+des Environments. Dieser Abschnitt ersetzt die Tabelle «Wohin gehört was?» weiter oben.
+
+**Wohin gehört was?**
+
+| Wert | Ort | Begründung |
+|---|---|---|
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` | **Repository-Secrets** | gleich für beide Umgebungen, weil beide im selben Learner-Lab-Konto liegen. Sie laufen nach der Session ab und werden mit `scripts/refresh-aws-secrets.ps1` erneuert. Ein Environment-Secret müsste man doppelt pflegen. |
+| `AWS_REGION` | **Repository-Variable** | gleich für beide Umgebungen |
+| `INSTANCE_ID`, `ARTIFACT_BUCKET`, `FRONTEND_BUCKET`, `VERSION_URL`, `FRONTEND_URL` | **Environment-Variablen** `staging` und `prod`, in beiden mit **denselben Namen** | unterscheiden sich pro Umgebung. Keine Geheimnisse (Adressen und Namen), deshalb Variablen. Dank gleicher Namen ist der Deploy-Job für beide Umgebungen identisch, nur `environment:` unterscheidet sich. |
+| `GITHUB_TOKEN` | wird von GitHub pro Lauf erzeugt | nur Lesezugriff auf den Inhalt |
+| Environment-Secrets | **keine nötig** | Die Pipeline deployt über SSM, nicht über SSH. Es gibt keinen Schlüssel, den ein Environment kennen müsste. Würde man über SSH deployen, bekäme jede Umgebung einen eigenen privaten Schlüssel als Environment-Secret. |
+| State-Dateien, `.tfvars`, private SSH-Schlüssel | **nicht in GitHub** (und nicht im Repository) | State kann sensible Werte enthalten, die Schlüssel liegen nur auf dem eigenen Rechner |
+
+**Setzen.** `scripts/set-github-variables.ps1 -Environment staging|prod` liest die Outputs
+(`github_variables`) aus `infra/envs/<umgebung>`, legt das Environment bei Bedarf an und setzt
+die Variablen dort. Die Umgebung ist ein Pflichtparameter ohne Vorgabe, und die Werte stammen
+immer aus dem State derselben Umgebung. So landet kein Wert von staging versehentlich in prod.
+
+**Nach dem Setzen die alten Variablen auf Repository-Ebene löschen** (`INSTANCE_ID`, `ARTIFACT_BUCKET`,
+`FRONTEND_BUCKET`, `VERSION_URL`, `FRONTEND_URL`). Fehlt in einem Environment ein Wert, würde sonst
+stillschweigend der alte Repository-Wert verwendet. Ohne die alten Werte bricht der Schritt
+«Check inputs» mit einer klaren Meldung ab.
+
+**Frage: Welche Werte müssen nach `tofu destroy` und `tofu apply` angepasst werden? Wie vergisst man keinen?**
+
+- **Sicher neu:** `INSTANCE_ID` (neue Instanz) und `VERSION_URL` (enthält die neue Elastic IP).
+- **Meist gleich:** `ARTIFACT_BUCKET`, `FRONTEND_BUCKET` und `FRONTEND_URL`, weil sie nur vom
+  `name_prefix` und der Konto-ID abhängen. Sie ändern sich aber, sobald das Konto oder der Präfix wechselt.
+- **Deshalb nicht einzeln entscheiden:** Nach jedem `apply` wird das Skript für die betroffene Umgebung ausgeführt
+  und setzt **alle** Werte aus den Outputs. Danach zeigt es `gh variable list` an, zum Vergleichen mit `tofu output`.
+- **Zweites Netz:** Der Deploy-Job bricht ab, wenn eine Variable leer ist, und prüft nach dem Deployment die Versionsabfrage.
+  Eine veraltete `INSTANCE_ID` oder `VERSION_URL` fällt damit beim nächsten Deployment sofort auf.
+- **Nach dem Skript:** Wird nach dem Neuaufbau einer Instanz sofort deployt, kann das Deploy-Skript noch fehlen, weil das
+  First-Boot-Skript noch läuft (siehe `environments.md`, Abschnitt 6.3). Ein paar Minuten warten, dann wiederholen.
+
+**Nachweis: derselbe Job, andere Werte.** Der Workflow `show-environment.yml` (Start von Hand mit Auswahl der Umgebung) gibt
+nur Variablen aus, keine Secrets. Läufe: staging _(Link oder Screenshot eintragen)_, prod _(Link oder Screenshot eintragen)_.
+
 ## Änderungen zwischen Releases erkennen (Auftrag 3, Teil 2)
 
 Das Skript `scripts/detect-changes.sh` vergleicht den neuen Tag mit dem **vorherigen

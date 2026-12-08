@@ -542,6 +542,24 @@ Die eine Ausnahme wurde geprüft: Auf der prod-Instanz lief seit dem Start (14:3
 
 ---
 
+## 7. GitHub Environments (Auftrag 324-2, Teil 4)
+
+Die Pipeline deployt in ein GitHub Environment. Ein Job mit `environment: staging` sieht nur die
+Werte von staging, einer mit `environment: prod` nur die von prod. Die Namen der Variablen sind in
+beiden gleich, der Deploy-Job ist deshalb für beide identisch.
+
+| | |
+|---|---|
+| Environments | `staging` und `prod` (angelegt durch `scripts/set-github-variables.ps1`) |
+| Environment-Variablen | `INSTANCE_ID`, `ARTIFACT_BUCKET`, `FRONTEND_BUCKET`, `VERSION_URL`, `FRONTEND_URL` aus den OpenTofu-Outputs der jeweiligen Umgebung |
+| Repository-Ebene | die drei AWS-Secrets und `AWS_REGION` (gleich für beide, ein Learner-Lab-Konto) |
+| Release-Deployment | `release.yml` ruft `deploy.yml` mit `environment: staging` auf. Ein Release landet wie bisher automatisch auf staging. |
+| Manuelles Deployment | Workflow «Deploy» mit Auswahl `staging` oder `prod`. Schutzregeln für prod (Freigabe, erlaubte Branches und Tags) folgen in Auftrag 324-3. |
+| Nachweis | Workflow `show-environment.yml` gibt die Variablen beider Environments aus (nur Variablen, keine Secrets) |
+
+Das Secrets-Konzept (was wohin gehört, was nicht in GitHub gehört, was nach `destroy`/`apply` angepasst werden muss)
+steht in [`deployment.md`](deployment.md).
+
 ---
 
 ## Checkliste
@@ -555,3 +573,13 @@ Die eine Ausnahme wurde geprüft: Auf der prod-Instanz lief seit dem Start (14:3
 - [x] Rollback und Hotfix voneinander abgegrenzt
 - [x] Promotion-Ablauf und Hotfix-Weg als Diagramme, Branching- und Tagging-Regeln festgehalten
 - [x] Verweis auf die Promotion-Bedingungen im Testkonzept (Auftrag 450-1)
+
+### Auftrag 324-2
+
+- [x] Mindestens zwei Ansätze verglichen, Entscheid begründet (6.1)
+- [x] Bestehende Umgebung als staging übernommen, `tofu plan` vorher geprüft, keine Neuerstellung (6.2)
+- [x] Getrennter State, Namen und Tags zeigen die Umgebung, Ressourcen nur einmal beschrieben (6.1, 6.3)
+- [x] Isolation nachgewiesen: staging neu aufgebaut, prod lief weiter (6.3)
+- [ ] GitHub Environments mit Variablen pro Umgebung, gleiche Namen in beiden (7), Läufe von `show-environment.yml` verlinkt
+- [ ] Release deployt automatisch nach staging, mit den Werten von staging (7)
+- [ ] Keine Zugangsdaten, keine State-Dateien im Repository
