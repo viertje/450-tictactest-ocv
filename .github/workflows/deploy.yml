@@ -1,7 +1,8 @@
 name: Deploy
 
-# Deploys the ARTIFACTS of an existing GitHub release (nothing is rebuilt) to the running
-# environment. It never touches the infrastructure: no `tofu apply` happens here.
+# Deploys the ARTIFACTS of an existing GitHub release (nothing is rebuilt) to ONE environment
+# (staging or prod). It never touches the infrastructure: no `tofu apply` happens here.
+# The job runs in the GitHub Environment of the same name and only sees ITS variables.
 #
 # Two entry points:
 #   - called by release.yml after a release, with the parts that changed since the last one
@@ -22,6 +23,10 @@ on:
         description: 'Deploy the frontend'
         type: boolean
         default: true
+      environment:
+        description: 'GitHub Environment to deploy to: staging or prod'
+        type: string
+        default: staging
   workflow_dispatch:
     inputs:
       version:
@@ -36,27 +41,45 @@ on:
         description: 'Deploy the frontend'
         type: boolean
         default: true
+      environment:
+        description: 'Environment to deploy to'
+        type: choice
+        options:
+          - staging
+          - prod
+        default: staging
 
 jobs:
   deploy:
-    name: Deploy ${{ inputs.version }}
+    name: Deploy ${{ inputs.version }} to ${{ inputs.environment }}
     runs-on: ubuntu-latest
     permissions:
       contents: read # enough to download release assets
 
-    # Two deployments at the same time would fight over the same instance and bucket.
-    # A second run waits until the first one is finished (it is never cancelled midway).
+    # The job sees the variables (and secrets) of THIS environment and nothing of the other
+    # one. The run also shows up under Deployments, with a link to the deployed game.
+    environment:
+      name: ${{ inputs.environment }}
+      url: ${{ vars.FRONTEND_URL }}
+
+    # Two deployments at the same time to the SAME environment would fight over the same
+    # instance and bucket: a second run waits until the first one is finished (it is never
+    # cancelled midway). Staging and prod are independent and may deploy at the same time.
     concurrency:
-      group: deploy-tictactest
+      group: deploy-tictactest-${{ inputs.environment }}
       cancel-in-progress: false
 
     env:
       VERSION: ${{ inputs.version }}
-      # Secrets: short-lived Learner Lab credentials. Never echoed; GitHub masks them in logs.
+      TARGET_ENVIRONMENT: ${{ inputs.environment }}
+      # Secrets: short-lived Learner Lab credentials, the same for both environments (one
+      # Learner Lab account), so they stay repository secrets. Never echoed; masked in logs.
       AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
       AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
       AWS_SESSION_TOKEN: ${{ secrets.AWS_SESSION_TOKEN }}
-      # Variables: addresses and names, no secrets. Written by `tofu apply` outputs.
+      # Variables: addresses and names, no secrets. They differ per environment and come from
+      # the `tofu output` of that environment (scripts/set-github-variables.ps1).
+      # AWS_REGION is the same everywhere and stays a repository variable.
       AWS_DEFAULT_REGION: ${{ vars.AWS_REGION }}
       INSTANCE_ID: ${{ vars.INSTANCE_ID }}
       ARTIFACT_BUCKET: ${{ vars.ARTIFACT_BUCKET }}
@@ -68,13 +91,18 @@ jobs:
     steps:
       - name: Check inputs
         run: |
+          if [ "$TARGET_ENVIRONMENT" != "staging" ] && [ "$TARGET_ENVIRONMENT" != "prod" ]; then
+            echo "::error::Environment must be staging or prod, got '$TARGET_ENVIRONMENT'."
+            exit 1
+          fi
+          echo "Deploying $VERSION to $TARGET_ENVIRONMENT."
           if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "::error::Version must look like 1.2.0 (no leading v), got '$VERSION'."
             exit 1
           fi
           for name in INSTANCE_ID ARTIFACT_BUCKET FRONTEND_BUCKET VERSION_URL FRONTEND_URL AWS_DEFAULT_REGION; do
             if [ -z "${!name}" ]; then
-              echo "::error::GitHub variable for $name is not set. Run scripts/set-github-variables.ps1 after 'tofu apply'."
+              echo "::error::GitHub variable $name is not set in the environment '$TARGET_ENVIRONMENT'. Run scripts/set-github-variables.ps1 -Environment $TARGET_ENVIRONMENT after 'tofu apply'."
               exit 1
             fi
           done
@@ -174,7 +202,7 @@ jobs:
         if: always()
         run: |
           {
-            echo "### Deploy v$VERSION"
+            echo "### Deploy v$VERSION to $TARGET_ENVIRONMENT"
             echo "- backend: ${{ inputs.backend }}"
             echo "- frontend: ${{ inputs.frontend }}"
             echo "- result: ${{ job.status }}"

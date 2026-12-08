@@ -156,4 +156,6 @@ jobs:
       version: ${{ needs.verify.outputs.version }}
       backend: ${{ needs.changes.outputs.backend == 'true' }}
       frontend: ${{ needs.changes.outputs.frontend == 'true' }}
+      # A release goes to staging automatically. prod is promoted on purpose (Auftrag 324-3).
+      environment: staging
     secrets: inherit
