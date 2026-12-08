@@ -2,6 +2,16 @@
 
 Alle relevanten Änderungen an TicTacTest. Format und Versionierung: siehe `RELEASE.md`.
 
+## 1.1.5 - 2026-12-08
+
+### Added
+- Zweite Umgebung `prod` neben `staging`: gleiche OpenTofu-Konfiguration (Modul unter `infra/modules/tictactest`, eine Umgebung pro Ordner unter `infra/envs/`), getrennter State
+- GitHub Environments `staging` und `prod` mit eigenen Variablen; Workflow `Show environment` zeigt die Werte pro Umgebung
+
+### Changed
+- Release-Deployment: Ein Release wird automatisch in das GitHub Environment `staging` deployt; der Workflow `Deploy` kann von Hand für `staging` oder `prod` gestartet werden
+- `scripts/deploy-manual.ps1` und `scripts/set-github-variables.ps1` verlangen bzw. unterstützen die Umgebung
+
 ## 1.1.4 - 2026-11-25
 
 ### Changed
