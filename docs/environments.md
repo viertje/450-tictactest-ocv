@@ -555,7 +555,8 @@ beiden gleich, der Deploy-Job ist deshalb für beide identisch.
 | Repository-Ebene | die drei AWS-Secrets und `AWS_REGION` (gleich für beide, ein Learner-Lab-Konto) |
 | Release-Deployment | `release.yml` ruft `deploy.yml` mit `environment: staging` auf. Ein Release landet wie bisher automatisch auf staging. |
 | Manuelles Deployment | Workflow «Deploy» mit Auswahl `staging` oder `prod`. Schutzregeln für prod (Freigabe, erlaubte Branches und Tags) folgen in Auftrag 324-3. |
-| Nachweis | Workflow `show-environment.yml` gibt die Variablen beider Environments aus (nur Variablen, keine Secrets) |
+| Nachweis: unterschiedliche Werte | Workflow `show-environment.yml` gibt die Variablen beider Environments aus (nur Variablen, keine Secrets). Läufe: [staging](https://github.com/viertje/450-tictactest-ocv/actions/runs/48094421960), [prod](https://github.com/viertje/450-tictactest-ocv/actions/runs/48094441893) |
+| Nachweis: Release nach staging | Release `v1.1.5` ([Lauf #8](https://github.com/viertje/450-tictactest-ocv/actions/runs/48095998209)): Der Job «Deploy 1.1.5 to staging» lief automatisch nach dem Tag-Push (19 s) und verlinkt die staging-Adresse. Danach meldete staging die Version 1.1.5, prod weiterhin 1.1.4. Die Änderungserkennung stufte Backend und Frontend als geändert ein, weil `deploy.yml` und `release.yml` angepasst wurden. |
 
 Das Secrets-Konzept (was wohin gehört, was nicht in GitHub gehört, was nach `destroy`/`apply` angepasst werden muss)
 steht in [`deployment.md`](deployment.md).
@@ -581,5 +582,5 @@ steht in [`deployment.md`](deployment.md).
 - [x] Getrennter State, Namen und Tags zeigen die Umgebung, Ressourcen nur einmal beschrieben (6.1, 6.3)
 - [x] Isolation nachgewiesen: staging neu aufgebaut, prod lief weiter (6.3)
 - [x] GitHub Environments mit Variablen pro Umgebung, gleiche Namen in beiden (7), Läufe von `show-environment.yml` verlinkt
-- [ ] Release deployt automatisch nach staging, mit den Werten von staging (7)
-- [ ] Keine Zugangsdaten, keine State-Dateien im Repository
+- [x] Release deployt automatisch nach staging, mit den Werten von staging (7)
+- [x] Keine Zugangsdaten, keine State-Dateien im Repository (geprüft mit `git ls-files` und `git grep`: keine `.tfstate`, `.tfvars`, Schlüssel oder AWS-Zugangsdaten versioniert)
