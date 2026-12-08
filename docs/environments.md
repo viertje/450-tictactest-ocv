@@ -110,7 +110,7 @@ Ja: ein reines Lernprojekt, ein persönlicher Prototyp oder ein internes Werkzeu
 | **Zugriff: Wer darf was (Applikation, Logs, SSH)?** | Entwicklerin: alles | Applikation: alle mit der URL (Team, Abnehmende) · Logs/Shell: Team über SSM · SSH (Port 22): standardmässig geschlossen, nur für die eigene IP und nur zur Fehlersuche · Deployment über die Pipeline | Applikation: alle Spielenden · Logs/Shell: nur wenige Berechtigte über SSM, nur im Notfall · SSH: geschlossen · Deployment nur über die Pipeline mit Freigabe |
 | **Grösse der Infrastruktur** | lokaler Rechner | klein: `t2.micro`, `max_clients = 10` | gleiche Instanzart wie staging, Client-Limit und Grösse nach erwarteter Last (Variable in OpenTofu) |
 | **Darf die Umgebung jederzeit abgebaut werden?** | ja | ja, sie lässt sich mit OpenTofu neu aufbauen (kurze Unterbrechung der Abnahme, sonst unkritisch) | nein, nur geplant und abgesprochen |
-| **Woran erkennt man, in welcher Umgebung man ist?** | `localhost`, Versionsserver `scripts/dev-version-server.py` | 🔧 Umgebungsname in `config.js` (von OpenTofu pro Umgebung geschrieben) → Banner `STAGING` im Frontend, eigene URL, Ressourcen mit `name_prefix` `tictactest-staging` | 🔧 Banner `PROD` (auffällig, z. B. rot), eigene URL, Ressourcen mit `name_prefix` `tictactest-prod`. Die Versionsabfrage (`VERSION_URL`) und `version.txt` zeigen auf jeder Umgebung die laufende Version. |
+| **Woran erkennt man, in welcher Umgebung man ist?** | `localhost`, Versionsserver `scripts/dev-version-server.py` | 🔧 Umgebungsname in `config.js` (von OpenTofu pro Umgebung geschrieben) → Banner `STAGING` im Frontend, eigene URL, Tag `Environment = staging`, Ressourcen mit `name_prefix` `tictactest` (ursprüngliche Namen, siehe Abschnitt 6.2) | 🔧 Banner `PROD` (auffällig, z. B. rot), eigene URL, Tag `Environment = prod`, Ressourcen mit `name_prefix` `tictactest-prod`. Die Versionsabfrage (`VERSION_URL`) und `version.txt` zeigen auf jeder Umgebung die laufende Version. |
 | **Überwachung / Alarme** | keine | 🔧 Logs ansehen, einfache Gesundheitsprüfung | 🔧 Gesundheitsprüfung nach Deployment · 📄 Alarme (z. B. CloudWatch), Benachrichtigung des Teams |
 | **Secrets und Zugangsdaten** | lokal (`~/.aws-school`), nie im Repository | eigene GitHub Secrets und Variables im Environment `staging` | eigene Secrets und Variables im Environment `prod`, nie mit staging geteilt. Im Learner Lab laufen die AWS-Zugangsdaten nach der Session (ca. 4 h) ab und werden mit `scripts/refresh-aws-secrets.ps1` erneuert. |
 | **Rollback möglich?** | nicht nötig (lokal neu bauen) | ja: Workflow «Deploy» mit einer früheren Version | ja: Workflow «Deploy» mit einer früheren Version (nichts wird neu gebaut, Ziel: wenige Minuten) |
@@ -439,6 +439,55 @@ Welche Prüfungen auf welcher Umgebung laufen, welche Bedingungen für die Promo
 Weiterführende Dokumente: [`deployment.md`](deployment.md) (Aufbau und Deployment der Umgebung), [`../RELEASE.md`](../RELEASE.md) (Release-Prozess), [`CI-CD-Pipeline.md`](CI-CD-Pipeline.md) (Workflows).
 
 Die Entscheidungspunkte 1 bis 4 aus Abschnitt 4.1 sind dort mit konkreten Kriterien zu hinterlegen.
+
+## 6. Umgebungen mit OpenTofu umsetzen (Auftrag 324-2)
+
+### 6.1 Ansatz: eine Konfiguration für mehrere Umgebungen
+
+Verglichen wurden drei Ansätze. Entscheidend sind die zwei Fragen aus dem Auftrag.
+
+| | Modul + ein Verzeichnis pro Umgebung | Ein Root-Modul + eine `.tfvars`-Datei pro Umgebung | Workspaces |
+|---|---|---|---|
+| **Aufbau** | Ressourcen einmal in `infra/modules/tictactest`, pro Umgebung ein kleines Root in `infra/envs/<umgebung>/` mit eigenem State | ein Root, `tofu apply -var-file=staging.tfvars` | ein Root, `tofu workspace new prod`, State pro Workspace |
+| **Wo liegt der State?** | im Verzeichnis der Umgebung, durch den Ort der Befehle bestimmt | standardmässig eine einzige Datei, für getrennte Stände braucht man `-state=...` oder Backend-Optionen | `terraform.tfstate.d/<workspace>/` |
+| **Falsche Umgebung `tofu destroy`?** | Man müsste im falschen Ordner stehen. Ordnername und Prompt zeigen die Umgebung. | Wer `-var-file` oder `-state` vergisst oder verwechselt, wendet prod-Werte auf den staging-State an (oder umgekehrt). Das kann beide Umgebungen beschädigen. | Man muss den richtigen Workspace gewählt haben. Der aktive Workspace ist unsichtbar, ein Vergessen zerstört die falsche Umgebung. |
+| **Aufwand, die bestehende Umgebung zu übernehmen** | mittel: Dateien verschieben, `moved`-Blöcke für jede Ressource (12), State-Datei in den neuen Ordner | gering: nichts wird verschoben, nur Variablen ergänzen | gering bis mittel: der bestehende State wird zum Workspace `default`, der dann «staging» sein müsste |
+| **Unterschiede pro Umgebung (z. B. Schutzregeln)** | ein eigenes Root pro Umgebung kann eigene Werte und Provider-Tags setzen | nur über Variablen | nur über Variablen und den Workspace-Namen |
+
+**Entscheid: Modul + ein Verzeichnis pro Umgebung.** Die Isolation hängt hier nicht an einem Parameter, den man vergessen kann, sondern am Ordner, in dem man arbeitet. Der State liegt neben der Konfiguration der Umgebung, ein `tofu destroy` in `envs/staging` kann prod nicht kennen. Die Ressourcen sind nur einmal beschrieben (Modul), die Roots enthalten nur Werte, Provider, Tags und Ausgaben. Der Mehraufwand bei der Übernahme (`moved`-Blöcke) fällt einmal an.
+
+**Grenze des Ansatzes:** `lifecycle { prevent_destroy }` akzeptiert nur feste Werte, keine Variablen. Es lässt sich daher nicht nur für prod aktivieren, solange die Ressource im gemeinsamen Modul steht. Für einen Schutz nur auf prod braucht es ein Attribut, das eine Variable annimmt (z. B. `disable_api_termination` der Instanz).
+
+### 6.2 Bestehende Umgebung wird staging (ohne Neuaufbau)
+
+**Vorgehen**
+
+1. **State gesichert**, ausserhalb des Repositorys: Kopie von `terraform.tfstate` nach `~\tofu-backup\staging-before-324-2.tfstate`.
+2. **Ausgangslage geprüft:** `tofu plan` auf der alten Struktur ergab «No changes», Spiel und Versionsabfrage (1.1.4) erreichbar. So ist spätere Abweichung dem Umbau zuzuordnen.
+3. **Dateien verschoben** (`git mv`): `compute.tf`, `network.tf`, `storage.tf`, `variables.tf`, `outputs.tf`, `main.tf` und `user_data.sh.tftpl` nach `infra/modules/tictactest/`. Provider und `terraform`-Block (mit Version) wanderten ins Root, da ein Modul den Provider nicht festlegen soll.
+4. **State-Datei und Lock-Datei verschoben** nach `infra/envs/staging/`. Die State-Datei bleibt per `.gitignore` aus dem Repository.
+5. **Root `infra/envs/staging`** erstellt: Provider mit `default_tags` (neu: `Environment = staging`), Aufruf des Moduls, Ausgaben (dieselben Namen wie bisher) und **zwölf `moved`-Blöcke**, einer pro verwaltete Ressource, z. B. `aws_instance.app` → `module.tictactest.aws_instance.app`. Die `data`-Quellen brauchen keinen, sie werden neu gelesen.
+6. `tofu init`, `tofu validate`, `tofu plan` im Ordner `infra/envs/staging`, danach `tofu apply`.
+
+**Ergebnis von `tofu plan`:** `Plan: 0 to add, 5 to change, 0 to destroy.`
+
+| Was | Anzahl | Warum |
+|---|---|---|
+| Ressourcen verschoben (`has moved to`) | 12 | neue Adresse im Modul, gleiche Objekte in AWS |
+| Ressourcen in place geändert | 5 | der neue Tag `Environment = staging` aus den `default_tags` (Tags lassen sich ohne Neuerstellung ändern) |
+| Ressourcen neu erstellt oder gelöscht | **0** | |
+
+Nach dem `apply`: `tofu plan` meldet «No changes», die Spiel-URL ist unverändert erreichbar, die Versionsabfrage liefert weiterhin 1.1.4.
+
+**Neue Namen und Tags: Wo wird eine Neuerstellung in Kauf genommen?** Nirgends. Die Namen enthalten Teile, die eine Neuerstellung auslösen oder die URL verändern würden:
+
+- Die **Bucket-Namen** leiten sich aus `name_prefix` ab. Sie sind Teil der Frontend-URL und des Artefakt-Buckets. Ein neuer Name würde die Buckets neu erstellen und die URL ändern. Das widerspricht dem Ziel des Auftrags.
+- Der **Name des Key Pairs** ist ein Attribut der Instanz. Eine Änderung ersetzt die Instanz, das Jar ginge verloren und müsste neu deployt werden.
+- Der **Name der Security Group** erzwingt deren Neuerstellung, die an der laufenden Instanz hängt.
+
+Staging behält deshalb `name_prefix = "tictactest"`. Die Zuordnung zur Umgebung geschieht über den Tag `Environment = staging` (in place änderbar). Neue Ressourcen für prod erhalten `name_prefix = "tictactest-prod"` und den Tag `Environment = prod`. Die Namen von staging und prod unterscheiden sich damit weiterhin eindeutig. Der Preis: Der Name von staging enthält das Wort «staging» nicht. Bei einem späteren Neuaufbau von staging (`destroy`/`apply`) liesse sich der Präfix ohne Risiko anpassen, weil dann ohnehin alles neu entsteht.
+
+---
 
 ---
 
