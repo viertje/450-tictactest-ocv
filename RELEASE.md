@@ -75,7 +75,8 @@ git push origin v1.0.0
 **Welcher Commit gehört zu einem Release?**
 Der Commit, auf den der Tag zeigt (`git rev-parse v1.0.0^{commit}`). Auf der
 GitHub-Release-Seite steht dieser Commit ebenfalls, zusätzlich in den Release
-Notes. Der Job `verify` bricht ab, falls dieser Commit nicht auf `main` liegt.
+Notes. Der Job `verify` bricht ab, falls dieser Commit weder auf `main` noch (bei einem
+Hotfix) auf dem Branch `hotfix-<Version>` liegt.
 
 **Wie wird das JAR gebaut?**
 Vom Workflow im selben Dev-Container-Image wie die normale CI (Job `build`):
@@ -123,3 +124,14 @@ Das Dev-Container-Image hat eine eigene, automatische Versionierung
 `devcontainer-vX.Y.Z` und lösen **keinen** Release aus. Applikations-Releases
 verwenden `vX.Y.Z`. Wegen der getrennten Namensräume stören sich die beiden
 Versionsfolgen nicht.
+
+## Hotfix und Release-Pipeline bis prod
+
+Ein Hotfix entsteht **nicht** auf `main`, sondern auf dem Branch `hotfix-X.Y.Z` ab dem Tag, der auf
+prod läuft. Der Tag `vX.Y.Z` wird auf diesem Branch gesetzt; `release.yml` lässt ihn zu, wenn
+Branch und Tag dieselbe Nummer tragen, und markiert den Release nicht als *Latest*. Ablauf mit allen
+Schritten: `docs/deployment.md`, Abschnitt «Notfall-Anleitung: Hotfix nach prod».
+
+Jeder Release geht automatisch nach staging. Nach prod kommt er nur über den Workflow *Deploy* mit
+den Gates und der Freigabe aus `docs/Testkonzept.md` (Abschnitte 10 bis 12). Die Voraussetzung dafür
+ist ein Abnahmeprotokoll `docs/abnahme/<Version>.md` (Vorlage: `docs/abnahme/TEMPLATE.md`).

@@ -1,5 +1,11 @@
-# Deploys one published release BY HAND, with exactly the steps the pipeline (deploy.yml)
-# runs later. Needs: the lab running, `aws-school` active in this terminal, gh (signed in), tofu.
+# Deploys one published release BY HAND, with the deployment steps of the pipeline (deploy.yml).
+# Needs: the lab running, `aws-school` active in this terminal, gh (signed in), tofu.
+#
+# prod is NOT deployed from here in normal operation: the Deploy workflow checks the gates
+# (approved acceptance protocol, same artifacts as staging, approval by a reviewer), this script
+# checks none of them. It stays as the way out when GitHub Actions itself is unavailable, and
+# prod then needs -EmergencyBypassGates plus a typed confirmation. Tell the team and write the
+# deployment into the protocol of the release afterwards (Testkonzept, Abschnitt 11).
 #
 # Usage:  .\scripts\deploy-manual.ps1 -Version 1.1.0                      (staging, the default)
 #         .\scripts\deploy-manual.ps1 -Version 1.1.4 -Environment prod
@@ -12,7 +18,8 @@ param(
     [string]$InfraDir = "$PSScriptRoot\..\infra\envs\$Environment",
     [string]$Repo = "viertje/450-tictactest-ocv",
     [switch]$SkipBackend,
-    [switch]$SkipFrontend
+    [switch]$SkipFrontend,
+    [switch]$EmergencyBypassGates
 )
 
 $ErrorActionPreference = "Stop"
@@ -25,6 +32,15 @@ function Invoke-Checked {
 }
 
 if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "Version must look like 1.2.0 (no leading v)" }
+
+# 0a. prod only with the gates switched off on purpose.
+if ($Environment -eq "prod") {
+    if (-not $EmergencyBypassGates) {
+        throw "prod is deployed with the Deploy workflow (gates and approval). If GitHub Actions is not available: -EmergencyBypassGates."
+    }
+    $typed = Read-Host "This skips ALL gates and the approval for prod. Type the version ($Version) to continue"
+    if ($typed -ne $Version) { throw "Aborted." }
+}
 
 # 0. Safety: only run against the Learner Lab account (role voclabs), never the company account.
 $arn = aws sts get-caller-identity --query Arn --output text 2>$null
