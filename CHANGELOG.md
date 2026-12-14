@@ -2,6 +2,21 @@
 
 Alle relevanten Änderungen an TicTacTest. Format und Versionierung: siehe `RELEASE.md`.
 
+## 1.2.0 - 2026-12-14
+
+### Added
+- Frontend: Auf staging zeigt die Seite den Hinweis «STAGING – Testumgebung, nicht das echte Spiel»; auf prod erscheint er nicht (`config.js` enthält den Namen der Umgebung)
+- Umgebungsprüfungen als eigener Gradle-Task `environmentTest` (Testziele TZ-U01 bis TZ-U05: Port 22, Frontend zeigt auf die Web-Konsole der eigenen Umgebung, kein staging-Hinweis und keine Debug-Ausgaben auf prod); nicht Teil von `./gradlew build`
+- Smoke-Tests nach jedem Deployment (Backend- und Frontend-Version, Web-Konsole erreichbar), Prüfsumme des Jars auf der Instanz
+- Promotion nach prod mit Quality Gates und Freigabe: Workflow `Deploy` für `prod` prüft das Abnahmeprotokoll (`docs/abnahme/<Version>.md`), dass staging dieselben Artefakte betreibt, und wartet auf die Freigabe im GitHub Environment `prod`
+- Hotfix-Releases: Tags auf dem Branch `hotfix-<Version>` werden akzeptiert; Anleitung in `docs/deployment.md`
+- Testkonzept 0.5: Tests pro Umgebung, Quality Gates, Fehlerklassen, Freigabe, Rollback, Kapazität
+
+### Changed
+- Änderungserkennung: Beim Deployment wird pro Teil (Backend, Frontend) mit der Version verglichen, die in der Zielumgebung läuft, nicht mit dem vorherigen Release-Tag; Änderungen unter `src/test/` zählen nicht mehr als Backend-Änderung
+- Workflow `Deploy`: Eingabe `parts` (auto, all, backend, frontend) und `rollback`; Releases werden immer über diesen Workflow nach staging deployt
+- Infrastruktur: `config.js` enthält `environment`, Output `CONSOLE_URL` für die GitHub-Variablen (benötigt `tofu apply` in `staging` und `prod`)
+
 ## 1.1.5 - 2026-12-08
 
 ### Added
