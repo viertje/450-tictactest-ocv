@@ -2,12 +2,20 @@ name: Deploy
 
 # Deploys the ARTIFACTS of an existing GitHub release (nothing is rebuilt) to ONE environment
 # (staging or prod). It never touches the infrastructure: no `tofu apply` happens here.
-# The job runs in the GitHub Environment of the same name and only sees ITS variables.
 #
-# Two entry points:
-#   - called by release.yml after a release, with the parts that changed since the last one
-#   - started by hand ("Run workflow") to deploy any published version: rollback, or
-#     rebuilding the environment after `tofu destroy` + `tofu apply`
+# The workflow is the only way into an environment, for releases and for manual runs alike:
+#   - release.yml calls it for staging after every release        (parts: auto)
+#   - "Run workflow" by hand: promotion to prod, rollback, repairing an environment
+# The gates for prod (docs/Testkonzept.md, Abschnitt 10) therefore apply to EVERY way to prod.
+#
+# Jobs:
+#   plan               automatic gates that need no environment (release exists, release run
+#                      green, acceptance protocol approved, not too old)
+#   staging-check      prod only: staging runs exactly the artifacts that go to prod (checksums)
+#   deploy             runs in the GitHub Environment of the target. For prod this job WAITS for
+#                      the required reviewers. Then: deploy changed parts, smoke tests, checksums
+#   environment-checks JUnit checks of the environment's configuration (Gradle environmentTest),
+#                      report stored as an artifact
 on:
   workflow_call:
     inputs:
@@ -15,32 +23,24 @@ on:
         description: 'Version to deploy, without the leading v (e.g. 1.2.0)'
         type: string
         required: true
-      backend:
-        description: 'Deploy the jar'
-        type: boolean
-        default: true
-      frontend:
-        description: 'Deploy the frontend'
-        type: boolean
-        default: true
       environment:
         description: 'GitHub Environment to deploy to: staging or prod'
         type: string
         default: staging
+      parts:
+        description: 'auto = only what changed compared to the version running there; all; backend; frontend'
+        type: string
+        default: auto
+      rollback:
+        description: 'prod only: go back to an older, approved version'
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       version:
         description: 'Published version to deploy, without the leading v (e.g. 1.2.0)'
         type: string
         required: true
-      backend:
-        description: 'Deploy the jar'
-        type: boolean
-        default: true
-      frontend:
-        description: 'Deploy the frontend'
-        type: boolean
-        default: true
       environment:
         description: 'Environment to deploy to'
         type: choice
@@ -48,16 +48,209 @@ on:
           - staging
           - prod
         default: staging
+      parts:
+        description: 'Which parts to deploy (auto = only what changed compared to the version running there)'
+        type: choice
+        options:
+          - all
+          - auto
+          - backend
+          - frontend
+        default: all
+      rollback:
+        description: 'prod only: this is a rollback to an older, approved version'
+        type: boolean
+        default: false
 
 jobs:
-  deploy:
-    name: Deploy ${{ inputs.version }} to ${{ inputs.environment }}
+  plan:
+    name: Gates for ${{ inputs.version }} to ${{ inputs.environment }}
     runs-on: ubuntu-latest
     permissions:
-      contents: read # enough to download release assets
+      contents: read
+      actions: read # read the runs of release.yml
+    outputs:
+      protocol_url: ${{ steps.links.outputs.protocol_url }}
+    env:
+      VERSION: ${{ inputs.version }}
+      TARGET_ENVIRONMENT: ${{ inputs.environment }}
+      PARTS: ${{ inputs.parts }}
+      ROLLBACK: ${{ inputs.rollback }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          # All branches and tags: the protocol is read from origin/main.
+          fetch-depth: 0
+
+      - name: Check inputs
+        run: |
+          if [ "$TARGET_ENVIRONMENT" != "staging" ] && [ "$TARGET_ENVIRONMENT" != "prod" ]; then
+            echo "::error::Environment must be staging or prod, got '$TARGET_ENVIRONMENT'."
+            exit 1
+          fi
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Version must look like 1.2.0 (no leading v), got '$VERSION'."
+            exit 1
+          fi
+          case "$PARTS" in all | auto | backend | frontend) ;; *)
+            echo "::error::parts must be all, auto, backend or frontend, got '$PARTS'."
+            exit 1 ;;
+          esac
+          if [ "$ROLLBACK" = "true" ] && [ "$TARGET_ENVIRONMENT" != "prod" ]; then
+            echo "::error::rollback is a rule set for prod. For staging just deploy the older version."
+            exit 1
+          fi
+
+      - name: The release exists and has both artifacts
+        run: |
+          ASSETS=$(gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' || true)
+          for name in "tictactest-$VERSION.jar" "tictactest-frontend-$VERSION.zip"; do
+            if ! grep -qx "$name" <<< "$ASSETS"; then
+              echo "::error::Release v$VERSION has no asset $name. Only published releases can be deployed."
+              exit 1
+            fi
+          done
+          echo "Release v$VERSION has the jar and the frontend archive."
+
+      - name: "Gate G4-1: the release workflow for this version was green (build, tests, staging, smoke tests)"
+        if: ${{ inputs.environment == 'prod' && !inputs.rollback }}
+        run: |
+          RUN_URL=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow release.yml --branch "v$VERSION" \
+            --status success --limit 1 --json url --jq '.[0].url // ""')
+          if [ -z "$RUN_URL" ]; then
+            echo "::error::No successful run of release.yml for v$VERSION. A release that did not pass build, tests and the checks on staging does not go to prod."
+            exit 1
+          fi
+          echo "Release run: $RUN_URL"
+          echo "RELEASE_RUN_URL=$RUN_URL" >> "$GITHUB_ENV"
+
+      - name: "Gates G4-5 and G4-6: approved acceptance protocol, not withdrawn, not too old"
+        if: ${{ inputs.environment == 'prod' }}
+        id: protocol
+        run: |
+          # No pipe: a failing check must fail the step (steps run without pipefail).
+          MODE=promotion
+          if [ "$ROLLBACK" = "true" ]; then MODE=rollback; fi
+          bash scripts/check-release-protocol.sh "$VERSION" "$MODE" > protocol-result.txt
+          cat protocol-result.txt >> "$GITHUB_OUTPUT"
+
+      - name: Links for the person who approves
+        id: links
+        run: |
+          {
+            echo "### Deploy v$VERSION to $TARGET_ENVIRONMENT"
+            echo "- parts: \`$PARTS\`, rollback: \`$ROLLBACK\`"
+            echo "- release: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/v$VERSION"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$TARGET_ENVIRONMENT" = "prod" ]; then
+            URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/main/docs/abnahme/$VERSION.md"
+            echo "protocol_url=$URL" >> "$GITHUB_OUTPUT"
+            {
+              echo "- **acceptance protocol: $URL**"
+              echo "- decision in the protocol: \`${{ steps.protocol.outputs.decision }}\` (acceptance date ${{ steps.protocol.outputs.date }})"
+              if [ -n "${RELEASE_RUN_URL:-}" ]; then echo "- release run (build, tests, staging, smoke tests): $RELEASE_RUN_URL"; fi
+              echo "- automatic gates passed. The next step needs the approval of a required reviewer."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  staging-check:
+    # Gate G4-5: prod gets the artifacts that were accepted on staging. Before anybody is asked
+    # for approval, this job proves that staging runs exactly the files of this release.
+    name: Staging runs exactly v${{ inputs.version }}
+    needs: plan
+    if: ${{ inputs.environment == 'prod' && !inputs.rollback }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    environment:
+      name: staging
+      url: ${{ vars.FRONTEND_URL }}
+    env:
+      VERSION: ${{ inputs.version }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      AWS_SESSION_TOKEN: ${{ secrets.AWS_SESSION_TOKEN }}
+      AWS_DEFAULT_REGION: ${{ vars.AWS_REGION }}
+      INSTANCE_ID: ${{ vars.INSTANCE_ID }}
+      VERSION_URL: ${{ vars.VERSION_URL }}
+      FRONTEND_URL: ${{ vars.FRONTEND_URL }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check AWS credentials
+        run: |
+          if ! aws sts get-caller-identity --query Arn --output text > /dev/null 2>&1; then
+            echo "::error::AWS credentials are missing or expired (Learner Lab credentials end with the lab session). Start the lab, run scripts/refresh-aws-secrets.ps1, then use 'Re-run failed jobs'."
+            exit 1
+          fi
+
+      - name: Staging reports this version for both parts
+        run: |
+          eval "$(bash scripts/running-versions.sh | sed 's/^\(.*\)=\(.*\)$/RUNNING_\U\1\E=\2/')"
+          echo "staging runs backend $RUNNING_BACKEND and frontend $RUNNING_FRONTEND"
+          if [ "$RUNNING_BACKEND" != "$VERSION" ] || [ "$RUNNING_FRONTEND" != "$VERSION" ]; then
+            echo "::error::Staging does not run $VERSION in both parts (backend $RUNNING_BACKEND, frontend $RUNNING_FRONTEND). What was accepted must be what goes to prod. Run 'Deploy' for staging with version $VERSION and parts=all, repeat the acceptance if the artifacts changed, then start the promotion again."
+            exit 1
+          fi
+
+      - name: Download release assets
+        run: gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" --dir assets
+
+      - name: The jar on the staging instance is the jar of the release (SHA-256)
+        run: |
+          EXPECTED=$(sha256sum "assets/tictactest-$VERSION.jar" | cut -d' ' -f1)
+          COMMAND_ID=$(aws ssm send-command \
+            --instance-ids "$INSTANCE_ID" \
+            --document-name AWS-RunShellScript \
+            --comment "checksum for promotion of $VERSION" \
+            --parameters 'commands=["sha256sum /opt/tictactest/current.jar"]' \
+            --query Command.CommandId --output text)
+          aws ssm wait command-executed --command-id "$COMMAND_ID" --instance-id "$INSTANCE_ID"
+          ACTUAL=$(aws ssm get-command-invocation --command-id "$COMMAND_ID" --instance-id "$INSTANCE_ID" \
+            --query StandardOutputContent --output text | awk '{print $1}')
+          echo "release asset: $EXPECTED"
+          echo "staging:       $ACTUAL"
+          if [ "$EXPECTED" != "$ACTUAL" ]; then
+            echo "::error::The jar on staging is not the jar of release v$VERSION."
+            exit 1
+          fi
+          echo "JAR_SHA=$EXPECTED" >> "$GITHUB_ENV"
+
+      - name: The frontend on staging is the archive of the release
+        run: |
+          mkdir site
+          unzip -q "assets/tictactest-frontend-$VERSION.zip" -d site
+          bash scripts/compare-frontend.sh site "$FRONTEND_URL"
+
+      - name: Summary
+        run: |
+          {
+            echo "#### Staging runs v$VERSION"
+            echo "- jar SHA-256 on staging = release asset: \`$JAR_SHA\`"
+            echo "- frontend files on staging = release archive"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    name: Deploy ${{ inputs.version }} to ${{ inputs.environment }}
+    needs: [plan, staging-check]
+    # staging-check is skipped for staging and for rollbacks; any other result than success or
+    # skipped (failed, cancelled) stops here.
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.staging-check.result) }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read # enough to read the repository and download release assets
+    outputs:
+      frontend_url: ${{ vars.FRONTEND_URL }}
+      version_url: ${{ vars.VERSION_URL }}
+      console_url: ${{ vars.CONSOLE_URL }}
 
     # The job sees the variables (and secrets) of THIS environment and nothing of the other
-    # one. The run also shows up under Deployments, with a link to the deployed game.
+    # one. For prod the job waits here until a required reviewer approves (environment
+    # protection). The run also shows up under Deployments, with a link to the deployed game.
     environment:
       name: ${{ inputs.environment }}
       url: ${{ vars.FRONTEND_URL }}
@@ -72,6 +265,8 @@ jobs:
     env:
       VERSION: ${{ inputs.version }}
       TARGET_ENVIRONMENT: ${{ inputs.environment }}
+      PARTS: ${{ inputs.parts }}
+      ROLLBACK: ${{ inputs.rollback }}
       # Secrets: short-lived Learner Lab credentials, the same for both environments (one
       # Learner Lab account), so they stay repository secrets. Never echoed; masked in logs.
       AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
@@ -86,21 +281,20 @@ jobs:
       FRONTEND_BUCKET: ${{ vars.FRONTEND_BUCKET }}
       VERSION_URL: ${{ vars.VERSION_URL }}
       FRONTEND_URL: ${{ vars.FRONTEND_URL }}
+      CONSOLE_URL: ${{ vars.CONSOLE_URL }}
       GH_TOKEN: ${{ github.token }}
 
     steps:
-      - name: Check inputs
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          # All tags: the change detection compares the running version with this one.
+          fetch-depth: 0
+
+      - name: Check configuration of the environment
         run: |
-          if [ "$TARGET_ENVIRONMENT" != "staging" ] && [ "$TARGET_ENVIRONMENT" != "prod" ]; then
-            echo "::error::Environment must be staging or prod, got '$TARGET_ENVIRONMENT'."
-            exit 1
-          fi
           echo "Deploying $VERSION to $TARGET_ENVIRONMENT."
-          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::Version must look like 1.2.0 (no leading v), got '$VERSION'."
-            exit 1
-          fi
-          for name in INSTANCE_ID ARTIFACT_BUCKET FRONTEND_BUCKET VERSION_URL FRONTEND_URL AWS_DEFAULT_REGION; do
+          for name in INSTANCE_ID ARTIFACT_BUCKET FRONTEND_BUCKET VERSION_URL FRONTEND_URL CONSOLE_URL AWS_DEFAULT_REGION; do
             if [ -z "${!name}" ]; then
               echo "::error::GitHub variable $name is not set in the environment '$TARGET_ENVIRONMENT'. Run scripts/set-github-variables.ps1 -Environment $TARGET_ENVIRONMENT after 'tofu apply'."
               exit 1
@@ -110,16 +304,67 @@ jobs:
       - name: Check AWS credentials
         run: |
           if ! aws sts get-caller-identity --query Arn --output text > /dev/null 2>&1; then
-            echo "::error::AWS credentials are missing or expired (Learner Lab credentials end with the lab session). Start the lab, run scripts/refresh-aws-secrets.ps1, then run this workflow again with version $VERSION."
+            echo "::error::AWS credentials are missing or expired (Learner Lab credentials end with the lab session; an approval can come hours after the staging deployment). Start the lab, run scripts/refresh-aws-secrets.ps1, then use 'Re-run failed jobs' on this run: nothing has been changed in $TARGET_ENVIRONMENT yet."
             exit 1
           fi
           echo "AWS credentials are valid."
+
+      - name: What runs in the environment now
+        id: running
+        run: bash scripts/running-versions.sh | tee -a "$GITHUB_OUTPUT"
+
+      - name: Promotion or rollback? (prod)
+        if: ${{ inputs.environment == 'prod' }}
+        env:
+          RUNNING_BACKEND: ${{ steps.running.outputs.backend }}
+          RUNNING_FRONTEND: ${{ steps.running.outputs.frontend }}
+        run: |
+          # The rollback flag selects the (shorter) rollback rules, so it must not be a way
+          # around the promotion gates: a rollback goes to an OLDER version, a promotion never does.
+          NEWEST_RUNNING=$(printf '%s\n' "$RUNNING_BACKEND" "$RUNNING_FRONTEND" | grep -v '^none$' | sort -V | tail -n 1 || true)
+          if [ "$ROLLBACK" = "true" ]; then
+            if [ -z "$NEWEST_RUNNING" ]; then
+              echo "::error::Nothing runs on prod, so there is nothing to roll back."
+              exit 1
+            fi
+            if [ "$(printf '%s\n%s\n' "$NEWEST_RUNNING" "$VERSION" | sort -V | tail -n 1)" = "$VERSION" ]; then
+              echo "::error::$VERSION is not older than what runs on prod ($NEWEST_RUNNING). That is a promotion: run it without 'rollback' so that all gates apply."
+              exit 1
+            fi
+            echo "Rollback from $NEWEST_RUNNING to $VERSION."
+          elif [ -n "$NEWEST_RUNNING" ] && [ "$(printf '%s\n%s\n' "$NEWEST_RUNNING" "$VERSION" | sort -V | head -n 1)" = "$VERSION" ] && [ "$VERSION" != "$NEWEST_RUNNING" ]; then
+            echo "::error::$VERSION is older than what runs on prod ($NEWEST_RUNNING). Use the 'rollback' option, so that the rollback rules (approved version, approval, checks afterwards) are applied and documented."
+            exit 1
+          fi
+
+      - name: Decide which parts to deploy
+        id: parts
+        env:
+          RUNNING_BACKEND: ${{ steps.running.outputs.backend }}
+          RUNNING_FRONTEND: ${{ steps.running.outputs.frontend }}
+        run: |
+          case "$PARTS" in
+            all) backend=true; frontend=true ;;
+            backend) backend=true; frontend=false ;;
+            frontend) backend=false; frontend=true ;;
+            auto)
+              # Each part is compared with the version of THAT part running in THIS environment.
+              backend=$(bash scripts/detect-changes.sh backend "$RUNNING_BACKEND" "$VERSION")
+              frontend=$(bash scripts/detect-changes.sh frontend "$RUNNING_FRONTEND" "$VERSION") ;;
+          esac
+          echo "backend=$backend" >> "$GITHUB_OUTPUT"
+          echo "frontend=$frontend" >> "$GITHUB_OUTPUT"
+          # Which version each part must report after the deployment (smoke tests): the new
+          # one if the part is deployed, otherwise the one that keeps running.
+          if [ "$backend" = true ]; then echo "expected_backend=$VERSION" >> "$GITHUB_OUTPUT"; else echo "expected_backend=$RUNNING_BACKEND" >> "$GITHUB_OUTPUT"; fi
+          if [ "$frontend" = true ]; then echo "expected_frontend=$VERSION" >> "$GITHUB_OUTPUT"; else echo "expected_frontend=$RUNNING_FRONTEND" >> "$GITHUB_OUTPUT"; fi
+          echo "Deploying: backend=$backend frontend=$frontend (running: backend $RUNNING_BACKEND, frontend $RUNNING_FRONTEND)"
 
       - name: Download release assets
         run: gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" --dir assets
 
       - name: Deploy backend (jar)
-        if: ${{ inputs.backend }}
+        if: ${{ steps.parts.outputs.backend == 'true' }}
         run: |
           aws s3 cp "assets/tictactest-$VERSION.jar" \
             "s3://$ARTIFACT_BUCKET/releases/$VERSION/tictactest-$VERSION.jar" --only-show-errors
@@ -144,25 +389,8 @@ jobs:
             exit 1
           fi
 
-      - name: Verify backend version
-        if: ${{ inputs.backend }}
-        run: |
-          # The service needs a moment; the check passes only when the instance reports
-          # exactly the version we just deployed.
-          for attempt in $(seq 1 24); do
-            RUNNING=$(curl -fsS --max-time 5 "$VERSION_URL" 2>/dev/null | tr -d '[:space:]' || true)
-            if [ "$RUNNING" = "$VERSION" ]; then
-              echo "Backend reports version $RUNNING."
-              exit 0
-            fi
-            echo "Attempt $attempt: backend reports '${RUNNING:-nothing}', expected $VERSION"
-            sleep 5
-          done
-          echo "::error::Backend did not report version $VERSION within 2 minutes."
-          exit 1
-
       - name: Deploy frontend
-        if: ${{ inputs.frontend }}
+        if: ${{ steps.parts.outputs.frontend == 'true' }}
         run: |
           mkdir site
           unzip -q "assets/tictactest-frontend-$VERSION.zip" -d site
@@ -175,35 +403,95 @@ jobs:
           aws s3 cp site "s3://$FRONTEND_BUCKET" --recursive --exclude "config.js" --only-show-errors
           aws s3 sync site "s3://$FRONTEND_BUCKET" --delete --exclude "config.js" --only-show-errors
 
-      - name: Verify frontend
-        if: ${{ inputs.frontend }}
+      - name: Smoke tests
+        # After EVERY deployment, also when nothing had to be deployed. Read-only; any failed
+        # check fails the workflow.
+        env:
+          EXPECTED_BACKEND: ${{ steps.parts.outputs.expected_backend }}
+          EXPECTED_FRONTEND: ${{ steps.parts.outputs.expected_frontend }}
+        run: bash scripts/smoke-test.sh
+
+      - name: The deployed files are the files of the release
+        # The proof that nothing was rebuilt and nothing got lost on the way: the checksum of
+        # the jar on the instance equals the release asset, and every served frontend file
+        # equals the file in the archive. The staging-check job runs the same proof on staging.
         run: |
-          for attempt in $(seq 1 12); do
-            SERVED=$(curl -fsS --max-time 5 "$FRONTEND_URL/version.txt" 2>/dev/null | tr -d '[:space:]' || true)
-            if [ "$SERVED" = "$VERSION" ]; then
-              echo "Frontend serves version $SERVED."
-              break
-            fi
-            echo "Attempt $attempt: frontend serves '${SERVED:-nothing}', expected $VERSION"
-            sleep 5
-            if [ "$attempt" -eq 12 ]; then
-              echo "::error::Frontend did not serve version $VERSION."
+          {
+            echo "#### Artifacts on $TARGET_ENVIRONMENT"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "${{ steps.parts.outputs.backend }}" = "true" ]; then
+            EXPECTED=$(sha256sum "assets/tictactest-$VERSION.jar" | cut -d' ' -f1)
+            COMMAND_ID=$(aws ssm send-command --instance-ids "$INSTANCE_ID" --document-name AWS-RunShellScript \
+              --comment "checksum after deploy $VERSION" \
+              --parameters 'commands=["sha256sum /opt/tictactest/current.jar"]' \
+              --query Command.CommandId --output text)
+            aws ssm wait command-executed --command-id "$COMMAND_ID" --instance-id "$INSTANCE_ID"
+            ACTUAL=$(aws ssm get-command-invocation --command-id "$COMMAND_ID" --instance-id "$INSTANCE_ID" \
+              --query StandardOutputContent --output text | awk '{print $1}')
+            echo "jar, release asset:  $EXPECTED"
+            echo "jar, on instance:    $ACTUAL"
+            if [ "$EXPECTED" != "$ACTUAL" ]; then
+              echo "::error::The jar on the instance is not the jar of release v$VERSION."
               exit 1
             fi
-          done
-          # The infrastructure's config must have survived the deployment.
-          if ! curl -fsS --max-time 5 "$FRONTEND_URL/config.js" | grep -q 'consoleUrl'; then
-            echo "::error::config.js is missing or empty after the frontend deployment."
-            exit 1
+            echo "- jar SHA-256 on the instance = release asset v$VERSION: \`$ACTUAL\`" >> "$GITHUB_STEP_SUMMARY"
           fi
-          echo "config.js is intact."
+          if [ "${{ steps.parts.outputs.frontend }}" = "true" ]; then
+            bash scripts/compare-frontend.sh site "$FRONTEND_URL"
+            echo "- frontend: every served file (except config.js) = file in the archive of v$VERSION" >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Summary
         if: always()
         run: |
           {
             echo "### Deploy v$VERSION to $TARGET_ENVIRONMENT"
-            echo "- backend: ${{ inputs.backend }}"
-            echo "- frontend: ${{ inputs.frontend }}"
+            echo "- before: backend ${{ steps.running.outputs.backend }}, frontend ${{ steps.running.outputs.frontend }}"
+            echo "- deployed: backend ${{ steps.parts.outputs.backend }}, frontend ${{ steps.parts.outputs.frontend }}"
+            echo "- expected afterwards: backend ${{ steps.parts.outputs.expected_backend }}, frontend ${{ steps.parts.outputs.expected_frontend }}"
             echo "- result: ${{ job.status }}"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  environment-checks:
+    # Is the environment configured as required (port 22, no staging notice on prod, ...)?
+    # Smoke tests prove that it runs, these tests prove that it is set up correctly.
+    name: Environment checks ${{ inputs.environment }}
+    needs: deploy
+    if: ${{ !cancelled() && needs.deploy.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    # Same pinned image as build.yml: the checks run in exactly the environment CI uses.
+    container:
+      image: ghcr.io/viertje/450-tictactest-ocv:v1.0.2
+      options: --user root
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    env:
+      TARGET_ENVIRONMENT: ${{ inputs.environment }}
+      FRONTEND_URL: ${{ needs.deploy.outputs.frontend_url }}
+      VERSION_URL: ${{ needs.deploy.outputs.version_url }}
+      CONSOLE_URL: ${{ needs.deploy.outputs.console_url }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Make gradlew executable
+        run: chmod +x ./gradlew
+
+      - name: Run the environment checks
+        # Read-only. Test goals TZ-U01 to TZ-U05 (docs/Testkonzept.md); a check that does not
+        # apply to this environment is skipped, not passed.
+        run: ./gradlew environmentTest --no-daemon
+
+      - name: Upload environment test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: environment-test-report-${{ inputs.environment }}-${{ inputs.version }}
+          path: |
+            build/reports/tests/environmentTest/
+            build/test-results/environmentTest/
+          if-no-files-found: warn
