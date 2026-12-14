@@ -9,6 +9,15 @@
 
 * { box-sizing: border-box; }
 
+.environment-banner {
+  background: var(--accent);
+  color: #000;
+  font-weight: bold;
+  text-align: center;
+  padding: 8px 16px;
+}
+.environment-banner[hidden] { display: none; }
+
 body {
   margin: 0;
   background: var(--bg);

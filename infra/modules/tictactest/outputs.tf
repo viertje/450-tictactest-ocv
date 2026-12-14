@@ -52,6 +52,7 @@ output "github_variables" {
     ARTIFACT_BUCKET = local.artifact_bucket
     FRONTEND_BUCKET = local.frontend_bucket
     VERSION_URL     = local.version_url
+    CONSOLE_URL     = local.console_url
     FRONTEND_URL    = "http://${aws_s3_bucket_website_configuration.frontend.website_endpoint}"
   }
 }
