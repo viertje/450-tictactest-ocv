@@ -102,6 +102,9 @@ tasks.register('environmentTest', Test) {
 	testLogging {
 		events 'passed', 'skipped', 'failed'
 		showStandardStreams = true
+		// The failure message names the violated requirement and the address, so it belongs in the
+		// console and in the pipeline log, not only in the HTML report.
+		exceptionFormat = 'short'
 	}
 }
 
