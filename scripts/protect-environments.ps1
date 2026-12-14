@@ -22,15 +22,28 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+# Output of gh is parsed here and not with --jq: Windows PowerShell 5.1 drops the double quotes
+# inside an argument for a native program, which breaks every jq expression that needs them.
+function Get-RefPolicies($name) {
+    $response = gh api "repos/$Repo/environments/$name/deployment-branch-policies" | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0) { throw "Could not read the deployment rules of $name" }
+    return @($response.branch_policies | ForEach-Object { "$($_.type):$($_.name)" })
+}
+
 function Show-Environment($name) {
     Write-Host "--- $name"
-    gh api "repos/$Repo/environments/$name" --jq '{protection_rules: [.protection_rules[] | {type, prevent_self_review, reviewers: [.reviewers[]?.reviewer.login]}], deployment_branch_policy}'
-    gh api "repos/$Repo/environments/$name/deployment-branch-policies" --jq '.branch_policies[] | "\(.type): \(.name)"'
+    $environment = gh api "repos/$Repo/environments/$name" | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0) { throw "Could not read the environment $name" }
+    foreach ($rule in $environment.protection_rules) {
+        $who = @($rule.reviewers | ForEach-Object { $_.reviewer.login }) -join ", "
+        Write-Host ("  rule: {0}  reviewers: [{1}]  prevent_self_review: {2}" -f $rule.type, $who, $rule.prevent_self_review)
+    }
+    Write-Host ("  only these refs may deploy: " + ((Get-RefPolicies $name) -join ", "))
 }
 
 function Set-RefPolicies($name) {
     # Only the listed refs may deploy to this environment.
-    $existing = @(gh api "repos/$Repo/environments/$name/deployment-branch-policies" --jq '.branch_policies[] | "\(.type):\(.name)"')
+    $existing = Get-RefPolicies $name
     foreach ($policy in @(@{ name = "main"; type = "branch" }, @{ name = "v*"; type = "tag" })) {
         if ($existing -contains "$($policy.type):$($policy.name)") { continue }
         ($policy | ConvertTo-Json -Compress) | gh api --method POST "repos/$Repo/environments/$name/deployment-branch-policies" --input - | Out-Null
