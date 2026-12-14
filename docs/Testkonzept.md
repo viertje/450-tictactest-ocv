@@ -9,9 +9,10 @@
 | Modul | M450 – Applikationen testen |
 | Autor | Olivier |
 | Reviewer / Auftraggeber | Dominik Berner (`bernedom`), Lehrperson |
-| Version Testkonzept | 0.4 (IST) |
-| Stand | 23.10.2026 |
-| Referenzstand Code | Branch `main`, Stand 23.10.2026 |
+| Version Testkonzept | 0.5 |
+| Stand | 14.12.2026 |
+| Referenzstand Code | Branch `main`, Stand 14.12.2026 |
+| Umgebungskonzept | [`environments.md`](environments.md) (Auftrag 324-1): Umgebungsmatrix, Promotion-Ablauf, Szenarien |
 
 **Kurzbeschreibung:** TicTacTest ist eine Konsolenanwendung, die ein Tic-Tac-Toe-Spiel
 zwischen zwei Spielern austrägt. Das Spielbrett ist ein flaches Array mit neun Feldern
@@ -21,6 +22,19 @@ Spieler (`HumanPlayer`, `GreedyPlayer`, `PerfectPlayer`) implementieren das Inte
 
 **Scope:** Dieses Dokument beschreibt den **IST-Zustand** der Testpraxis im Repository.
 Es hält fest, was heute tatsächlich vorhanden ist, und weist Lücken in Abschnitt 8 offen aus.
+Seit Version 0.5 legt es zusätzlich fest (**SOLL**), welche Tests auf welcher Umgebung laufen,
+unter welchen Bedingungen ein Release in die nächste Stufe darf und wer das entscheidet
+(Abschnitte 6 und 10 bis 13). Die Umgebungen, den Promotion-Ablauf und die Szenarien beschreibt
+dieses Dokument bewusst nicht noch einmal: Dafür gilt [`environments.md`](environments.md). Wo
+dort ein Entscheidungspunkt steht, nennt dieses Dokument die Kriterien dafür.
+
+### Änderungshistorie
+
+| Version | Datum | Autor | Änderung |
+|---|---|---|---|
+| 0.5 | 14.12.2026 | Olivier | Erweiterung auf mehrere Umgebungen (Auftrag 450-1): Tests pro Umgebung (Abschnitt 6), Quality Gates mit Fehlerklassifikation (10), Freigabe nach prod (11), Rollback (12), Kapazität (13); neue Testziele TZ-S, TZ-U, TZ-R, TZ-A, TZ-V, TZ-N; Verweis auf `environments.md` |
+| 0.4 | 23.10.2026 | Olivier | Aktualisierung auf den IST-Zustand (Coverage-Gate, PIT, E2E-Tests, `PerfectPlayer`, ArchUnit), Kürzung |
+| 0.1 bis 0.3 | Oktober 2026 | Olivier | frühere Fassungen, siehe Git-Historie von `docs/Testkonzept.md` |
 
 ---
 
@@ -41,6 +55,18 @@ Die Testziele sind nummeriert, damit die Testfälle in Abschnitt 7 darauf verwei
 | TZ-09 | Der `PerfectPlayer` verliert nie, gewinnt sofort, wenn möglich, und blockiert sonst einen drohenden Gewinn des Gegners. |
 | TZ-10 | Der `HumanPlayer` bleibt bei Fehleingaben (Text, leere Zeile, Zahl ausser Bereich, Steuerzeichen) handlungsfähig und fragt erneut. |
 | TZ-11 | Architekturregeln bleiben eingehalten: Alle Klassen im Paket `players` implementieren `TicTacToePlayer`, und nur der `HumanPlayer` liest von `System.in`. |
+| TZ-R01 | Ein Release ist nachvollziehbar: Der Tag liegt auf einem geprüften Stand (`main` oder `hotfix-*`), der Changelog beschreibt ihn, und die Versionsnummer folgt SemVer. |
+| TZ-S01 | Nach einem Deployment meldet das Backend (Versionsabfrage) genau die deployte Version. *(Smoke-Test)* |
+| TZ-S02 | Nach einem Deployment ist das Frontend erreichbar, `version.txt` nennt die erwartete Version, und `config.js` enthält die Konsolen-URL. *(Smoke-Test)* |
+| TZ-S03 | Nach einem Deployment ist die Web-Konsole erreichbar. *(Smoke-Test)* |
+| TZ-U01 | Auf prod ist Port 22 von aussen nicht erreichbar. *(Umgebungsprüfung)* |
+| TZ-U02 | Das Frontend verwendet die Web-Konsole und die Versionsabfrage der eigenen Umgebung (das prod-Frontend zeigt nicht auf staging und umgekehrt). *(Umgebungsprüfung)* |
+| TZ-U03 | Auf staging ist der STAGING-Hinweis sichtbar. *(Umgebungsprüfung)* |
+| TZ-U04 | Auf prod ist kein staging-Hinweis sichtbar. *(Umgebungsprüfung)* |
+| TZ-U05 | Auf prod gibt es keine Debug-Ausgaben und keine internen Informationen (Stacktraces, Quellcode-Stellen, Serverpfade, lokale Adressen). *(Umgebungsprüfung)* |
+| TZ-A01 | Ein Release erfüllt auf staging die Testfälle der Abnahme-Testsuite (Spielregeln im Frontend, Darstellung und Bedienbarkeit im Browser). Die Testfälle werden in Auftrag 450-2 festgelegt. |
+| TZ-V01 | Spielerinnen und Spieler verstehen die Bedienung und können das Spiel so verwenden, wie es gedacht ist. *(Validierung, Abschnitt 11)* |
+| TZ-N01 | prod trägt die geforderte Zahl gleichzeitiger Partien mit der geforderten Antwortzeit (Abschnitt 13, theoretisch). |
 
 ---
 
@@ -205,11 +231,47 @@ existiert nur als Milestone und wird deshalb nicht verwendet.
 
 ### Umgebungen
 
-| Umgebung | Beschreibung |
-|---|---|
-| DEV (lokal) | Windows-Arbeitsplatz, IntelliJ IDEA, JDK über den Gradle-Daemon festgelegt |
-| CI | GitHub Actions in einem eigenen Container-Image (`ghcr.io/viertje/450-tictactest-ocv:v1.0.2`, Zulu 25), versioniert und automatisch aktualisiert (`docs/DevContainer-Versioning.md`) |
-| PROD | **nicht vorhanden** – das Projekt wird nicht produktiv betrieben; als Ersatz dient das veröffentlichte JAR eines Releases (`RELEASE.md`) |
+Die Umgebungen dev, staging und prod, ihre Unterschiede und den Weg eines Releases beschreibt
+[`environments.md`](environments.md) (Umgebungsmatrix in Abschnitt 2.1, Promotion-Ablauf in
+Abschnitt 4.1). Hier steht nur, **was auf ihnen getestet wird**. CI ist keine Umgebung im Sinne
+der Matrix, sondern eine kurzlebige Testumgebung (GitHub Actions in einem versionierten
+Container-Image, `ghcr.io/viertje/450-tictactest-ocv:v1.0.2`, Zulu 25; siehe
+`docs/DevContainer-Versioning.md`).
+
+### Tests pro Umgebung
+
+| | **lokal / dev** | **CI** | **staging** | **prod** |
+|---|---|---|---|---|
+| **Teststufen und -arten, die laufen** | Unit-, Integrations-, Architektur- und E2E-Tests (`./gradlew build`), Coverage-Gate; PIT bei Bedarf; exploratives Spielen; Umgebungsprüfungen gegen eine lokale Kopie (`scripts/fake-environment.py`) zum Üben | dieselben Unit-, Integrations-, Architektur- und E2E-Tests, Coverage-Gate (90 % Branch), PIT (90 % Mutation); der Release-Workflow baut und testet vor jedem Release erneut | **Smoke-Tests** nach jedem Deployment; **Umgebungsprüfungen** (`environmentTest`, TZ-U02, TZ-U03); **Abnahme** (Abnahme-Testsuite, manuell); **Validierung** (Abschnitt 11); ein Lasttest wäre hier geplant (Abschnitt 13) | **Smoke-Tests** nach jedem Deployment; **Umgebungsprüfungen** (`environmentTest`, TZ-U01, U02, U04, U05, nur lesend); Beobachtung durch den Betrieb |
+| **Bewusst nicht** | Abnahme, Last, Smoke-Tests: Es gibt keine deployte Umgebung | alles, was eine laufende Umgebung braucht (Smoke, Umgebungsprüfung, Abnahme, Last): die CI ist kurzlebig und hat kein AWS | Unit- und E2E-Tests: Sie laufen schon in der CI auf demselben Artefakt, eine Wiederholung auf staging bringt nichts Neues | Unit-, E2E-, Abnahme- und Lasttests sowie alles, was etwas verändert oder Daten erzeugt: Fehler und Testdaten träfen echte Spielende (siehe `environments.md`, Abschnitt 1.3 und 2.3) |
+| **Wer testet** | Entwicklerin, automatisch und von Hand | GitHub Actions, automatisch | Pipeline (Smoke, Umgebungsprüfung); Testerin (Abnahme); Team, Product Owner und Beta-Testende (Validierung) | Pipeline, automatisch nach dem Deployment; Betrieb beobachtet |
+| **Werkzeuge** | IntelliJ, Gradle, JUnit, AssertJ, Pioneer, ArchUnit, JaCoCo, PIT | GitHub Actions, Gradle, JUnit, JaCoCo, PIT | GitHub Actions (Smoke-Schritte), JUnit `environmentTest`, Browser, Testprotokoll `docs/abnahme/<version>.md` | GitHub Actions (Smoke-Schritte), JUnit `environmentTest`; 📄 Alarme (z. B. CloudWatch) |
+| **Testdaten** | im Test erzeugt (`TestBoards`, `ScriptedPlayer`), kein Bezug zu echten Daten. 📄 Mit Spielständen: Seed-Daten, lokal, dürfen verloren gehen | im Test erzeugt, mit dem Lauf wieder weg. 📄 Mit Spielständen wie dev | heute keine Daten (TicTacTest ist zustandslos). 📄 Mit Spielständen oder Rangliste: **keine echten Daten** auf staging, nur synthetische oder anonymisierte Testdaten; sie dürfen verloren gehen, kein Backup nötig | heute keine Daten, die Tests lesen nur. 📄 Mit Spielständen: **keine Testdaten auf prod**; was ein Test an Daten erzeugen würde, gehört auf staging. Smoke-Tests und Umgebungsprüfungen verändern nichts |
+
+**Welche Fehler finden wir auf staging, die Unit- und E2E-Tests in der CI nicht finden können?**
+Die CI testet den Code in einem Container. Auf staging läuft dasselbe Artefakt auf der echten
+Infrastruktur mit der echten Konfiguration:
+
+1. **Falsche Adressen und CORS.** Das Frontend liest die URL der Web-Konsole aus `config.js`,
+   und der Browser liest die Version vom Backend nur, wenn nginx den passenden
+   `Access-Control-Allow-Origin`-Header sendet. Eine falsche URL oder ein fehlender Header
+   zeigt sich erst mit echtem Browser und echten Adressen (TZ-S02, TZ-U02).
+2. **Fehler im Deployment.** Das erste Deployment nach dem Neuaufbau von staging scheiterte mit
+   `tictactest-deploy: No such file` (Exit-Code 127), weil das Setup der Instanz noch lief.
+   Kein Test in der CI führt das Deployment-Skript auf einer frischen Instanz aus (TZ-S01).
+3. **Anderes Java als in der CI.** Die CI testet mit Zulu 25, die Instanz läuft mit Amazon
+   Corretto 25. Ein Jar, das dort nicht startet (`UnsupportedClassVersionError`), fällt nur auf
+   der Instanz auf; deshalb startet `tictactest-deploy` das Jar vor dem Umschalten kurz zur
+   Probe (TZ-S01).
+4. **Netzwerk und Rechte.** Security Group, Ports (7681, 80, 22) und Zugriff auf die S3-Buckets
+   gibt es in der CI nicht. Ein geschlossener Port 7681 oder ein offener Port 22 bleibt dort
+   unbemerkt (TZ-S03, TZ-U01).
+5. **Verhalten im Browser.** Die E2E-Tests simulieren `System.in` und `System.out`. Ob ttyd die
+   ANSI-Farben des Bretts richtig darstellt und die Eingabe im iframe ankommt, sieht man nur im
+   Browser (TZ-A01).
+6. **Zu wenig Arbeitsspeicher.** Pro Verbindung startet ttyd eine eigene JVM, und die Instanz
+   (`t2.micro`) hat wenig Speicher und begrenzte CPU-Kredite. Das zeigt sich erst unter
+   Last (TZ-N01, Abschnitt 13).
 
 DEV und CI unterscheiden sich vor allem in der Historie: Die lokale Maschine ist über Jahre
 gewachsen, die CI startet bei jedem Lauf von null. Damit beide dasselbe Ergebnis liefern, sind
@@ -218,7 +280,7 @@ selben versionierten Image wie der lokale Devcontainer.
 
 ### CI-Pipeline (IST)
 
-Die Pipeline besteht aus vier Workflows (Details in `docs/CI-CD-Pipeline.md`):
+Die Pipeline besteht aus fünf Workflows (Details in `docs/CI-CD-Pipeline.md`, Ablauf der Umgebungen in `environments.md`):
 
 | Workflow | Auslöser | Zweck |
 |---|---|---|
@@ -226,6 +288,7 @@ Die Pipeline besteht aus vier Workflows (Details in `docs/CI-CD-Pipeline.md`):
 | `mutationtesting.yml` | Push, Pull Request auf `main` | PIT mit Gate, Upload des PIT-Reports |
 | `release.yml` | Tag `vX.Y.Z` | Tests, JAR bauen, GitHub Release (`RELEASE.md`) |
 | `dockerimageupdate.yml` | Änderung am Dockerfile auf `main` | Image bauen und veröffentlichen, Versionen automatisch nachziehen |
+| `deploy.yml` (`Deploy`) | aufgerufen von `release.yml`, oder von Hand | ein Release nach staging oder prod deployen; heute mit Versionsprüfung, Smoke-Tests und Umgebungsprüfungen folgen in Auftrag 324-3 |
 
 Ein roter Test, ein unterschrittenes Gate oder ein roter E2E-Test lassen den Workflow
 fehlschlagen.
@@ -336,7 +399,7 @@ Lücken im heutigen Zustand, bewusst nicht als geplante Massnahmen formuliert:
 4. **`PerfectPlayer` ist im Spiel nicht wählbar:** `main()` spielt Mensch gegen `GreedyPlayer`. Der Originalcode wurde bewusst nicht erweitert.
 5. **Kein zweites Augenpaar** bei den späteren Pull Requests (Abschnitt 5).
 6. **`HumanPlayer` und Eingabeende:** Ohne weitere Eingabe blockiert er unbegrenzt (Java-`Scanner` kennt kein Lese-Timeout); bei geschlossenem `stdin` bricht `nextLine()` mit `NoSuchElementException` ab (nicht getestet). Für eine lokale Einbenutzer-Konsolenanwendung akzeptiert.
-
+7. **Smoke-Tests und Umgebungsprüfungen laufen noch nicht in der Pipeline.** Die Umgebungsprüfungen gibt es als Gradle-Task `environmentTest`; sie nach jedem Deployment auszuführen und den Report abzulegen, ist Teil von Auftrag 324-3.
 ---
 
 ## 9. End-to-End-Tests
@@ -386,3 +449,335 @@ ursprünglichen Code bereits vorhanden und wurden erst durch diese Tests sichtba
 Beide Korrekturen waren ein Eingriff in den Originalcode (`HumanPlayer`, rund 35 Zeilen). Sie sind
 nötig, weil der Code sonst nicht testbar war und abstürzte; die Spielregeln und die Bedienung
 bleiben gleich.
+
+---
+
+## 10. Quality Gates
+
+Ein Quality Gate legt fest, was erfüllt sein muss, bevor ein Release in die nächste Stufe darf
+(Eintrittskriterium) bzw. wann eine Stufe abgeschlossen ist (Austrittskriterium). Die Gates
+hängen an den vier Entscheidungspunkten des Promotion-Ablaufs in
+[`environments.md`](environments.md), Abschnitt 4.1:
+
+| Entscheidungspunkt in `environments.md` | Gate hier |
+|---|---|
+| Entscheid 1: CI grün, Review OK? (Merge nach `main`) | **G1** Commit → `main`; **G2** `main` → Release (Tag) |
+| Entscheid 2: Abnahme bestanden? | **G3** Release → staging (Austritt: bereit zur Abnahme); **G4** Kriterien 1 bis 6 |
+| Entscheid 3: Freigabe prod | **G4** Kriterium 7, das Eintrittskriterium für prod |
+| Entscheid 4: Smoke-Test OK? | **G5** nach dem Deployment auf prod |
+
+**Lesehilfe.** *Art:* «automatisch» heisst, ein Werkzeug entscheidet eindeutig bestanden oder
+nicht bestanden. «Mensch» steht nur dort, wo das Urteil Verständnis oder Wahrnehmung braucht;
+die Begründung steht dabei. *Prüft / Dokumentation:* wer oder was prüft, und wo das Resultat
+steht. Die Spalte *Umsetzung in der Pipeline* ist bewusst leer und wird in Auftrag 324-3
+gefüllt (Job, Einstellung oder «nur organisatorisch»).
+
+### G1: Commit → `main` (Eintritt in `main`)
+
+| Nr. | Kriterium | Testziele | Prüft / Dokumentation | Art | Bei Nichterfüllung | Umsetzung in der Pipeline |
+|---|---|---|---|---|---|---|
+| G1-1 | `./gradlew build` ist grün: alle Unit-, Integrations-, Architektur- und E2E-Tests bestanden | TZ-01 bis TZ-11 | Pipeline (`Build & Test`); Workflow-Lauf, Test-Report als Artifact | automatisch | Der Pull Request lässt sich nicht mergen (Branch Protection). Keine Ausnahme. | |
+| G1-2 | Branch Coverage (Unit- und E2E-Tests zusammen) mindestens 90 % | TZ-07 | Pipeline (JaCoCo-Gate in `build`); JaCoCo-Report als Artifact | automatisch | wie G1-1. Die Schwelle wird nur per Pull Request mit Begründung geändert. | |
+| G1-3 | Mutation Coverage (PIT, Unit-Tests) mindestens 90 % | TZ-01 bis TZ-03, TZ-06, TZ-09 | Pipeline (`Mutation testing`); PIT-Report als Artifact | automatisch | Workflow rot; Merge erst, wenn die Tests ergänzt sind. Keine Ausnahme. | |
+| G1-4 | Eine zweite Person hat den Pull Request durchgesehen (Code Review) | TZ-07, TZ-11 | Reviewerin; Review im Pull Request | Mensch: Ob ein Test das Richtige prüft und der Code verständlich ist, lässt sich nicht mechanisch feststellen | Der Pull Request bleibt offen. Ausnahme als Einzelperson: Abschnitt 11.7. | |
+
+### G2: `main` → Release (Tag)
+
+| Nr. | Kriterium | Testziele | Prüft / Dokumentation | Art | Bei Nichterfüllung | Umsetzung in der Pipeline |
+|---|---|---|---|---|---|---|
+| G2-1 | Der getaggte Commit liegt auf `main` oder auf einem Branch `hotfix-*` | TZ-R01 | Pipeline (`verify` in `release.yml`) | automatisch | Kein Release. Der Tag wird nicht verschoben; Ursache beheben und mit neuer Patch-Version taggen. Keine Ausnahme. | |
+| G2-2 | `CHANGELOG.md` enthält den Eintrag `## X.Y.Z - Datum` für diese Version | TZ-R01 | Pipeline (`verify`) | automatisch | wie G2-1 | |
+| G2-3 | Build und alle Tests im Release-Workflow sind grün (im gepinnten Image) | TZ-01 bis TZ-11 | Pipeline (`build` in `release.yml`) | automatisch | Es wird nichts veröffentlicht. Keine Ausnahme. | |
+| G2-4 | Die Versionsnummer passt zur Änderung (PATCH Fehlerkorrektur, MINOR neue Funktion, MAJOR geänderte Bedienung oder Regeln) | TZ-R01 | Ersteller des Releases; Changelog-Eintrag, Prüfung im Review | Mensch: Ob eine Änderung das Verhalten für Spielende ändert, braucht ein Urteil | Falsche Nummer: ein neuer Release mit richtiger Nummer; der Tag bleibt unverändert | |
+
+### G3: Release → staging (Austritt: bereit zur Abnahme)
+
+Eintrittskriterium: G1 und G2 sind für diese Version erfüllt. Das Deployment nach staging
+geschieht automatisch.
+
+| Nr. | Kriterium | Testziele | Prüft / Dokumentation | Art | Bei Nichterfüllung | Umsetzung in der Pipeline |
+|---|---|---|---|---|---|---|
+| G3-1 | Das Backend meldet die deployte Version (innert 2 Minuten) | TZ-S01 | Pipeline (Smoke-Test nach dem Deployment); Workflow-Lauf | automatisch | Der Release ist nicht abnahmefähig, die Abnahme beginnt nicht. Ursache beheben, neuer Release (Patch). Keine Ausnahme. | |
+| G3-2 | Das Frontend ist erreichbar, `version.txt` nennt die deployte Version, `config.js` enthält die Konsolen-URL | TZ-S02 | Pipeline (Smoke-Test) | automatisch | wie G3-1 | |
+| G3-3 | Die Web-Konsole ist erreichbar (HTTP 200 innert 5 Sekunden) | TZ-S03 | Pipeline (Smoke-Test) | automatisch | wie G3-1 | |
+| G3-4 | Die Umgebungsprüfungen für staging sind grün (TZ-U02, TZ-U03); der Report liegt als Artifact | TZ-U02, TZ-U03 | Pipeline (`environmentTest`); Report als Artifact | automatisch | wie G3-1 | |
+
+### G4: staging → prod (Eintritt in prod)
+
+| Nr. | Kriterium | Testziele | Prüft / Dokumentation | Art | Bei Nichterfüllung | Umsetzung in der Pipeline |
+|---|---|---|---|---|---|---|
+| G4-1 | G1 bis G3 sind für **genau diese Version** erfüllt | TZ-01 bis TZ-11, TZ-R01, TZ-S01 bis TZ-S03, TZ-U02, TZ-U03 | Pipeline (Prüfung vor dem Deployment nach prod); Workflow-Läufe | automatisch | Das Deployment nach prod wird nicht gestartet. Keine Ausnahme. | |
+| G4-2 | Alle Testfälle der Abnahme-Testsuite sind auf staging durchgeführt und bestanden | TZ-A01 | Testerin; Testprotokoll `docs/abnahme/<version>.md` | Mensch: Darstellung im Browser, Bedienbarkeit und Spielregeln im Frontend sind Wahrnehmung und nicht sinnvoll mechanisch zu prüfen | Der Release wird abgelehnt (11.6). Notfall-Hotfix: verkürzte Abnahme (11.6). | |
+| G4-3 | Kein offener Fehler der Klasse «kritisch» oder «hoch»; Fehler der Klasse «mittel» nur mit schriftlicher Auflage | TZ-A01 | Testerin klassifiziert, Product Owner bestätigt; Protokoll | Mensch: Die Schwere hängt von der Auswirkung auf Spielende ab und braucht ein Urteil | kritisch oder hoch: abgelehnt. mittel: «freigegeben mit Auflagen» durch den Product Owner, Behebung im nächsten Release | |
+| G4-4 | Die Rückmeldungen der Validierung (Dogfooding, Beta-Testende) liegen vor; keine offene Rückmeldung der Klasse «kritisch» oder «hoch» | TZ-V01 | Product Owner; Zusammenfassung im Protokoll, einzelne Rückmeldungen als Issues | Mensch: Validierung ist die Einschätzung durch Nutzende, nicht «bestanden / nicht bestanden» | Der Product Owner entscheidet (11.5) | |
+| G4-5 | Auf staging läuft genau dieses Artefakt (SHA-256 des Jars auf der Instanz gleich dem Jar im GitHub-Release), und das Protokoll nennt als Entscheid «freigegeben» oder «freigegeben mit Auflagen», ohne Widerruf | TZ-A01, TZ-R01 | Pipeline (Prüfung vor dem Deployment nach prod) | automatisch | Das Deployment wird abgebrochen, auch bei einem manuellen Start. Keine Ausnahme. | |
+| G4-6 | Die Abnahme ist höchstens 7 Kalendertage alt, und staging läuft noch auf dieser Version | TZ-A01 | Pipeline (Datum im Protokoll, Version auf staging) | automatisch | Neue Abnahme nötig (11.6) | |
+| G4-7 | Eine berechtigte Person gibt frei; sie hat den Release nicht erstellt | – | Required Reviewer im GitHub Environment `prod`; Freigabe-Eintrag und Kommentar mit Link zum Protokoll | Mensch: Die Freigabe ist eine Entscheidung mit Verantwortung für echte Spielende | Das Deployment wartet auf die Freigabe oder wird abgelehnt. Ausnahme als Einzelperson: 11.7. | |
+
+### G5: nach dem Deployment auf prod (Austritt)
+
+| Nr. | Kriterium | Testziele | Prüft / Dokumentation | Art | Bei Nichterfüllung | Umsetzung in der Pipeline |
+|---|---|---|---|---|---|---|
+| G5-1 | Die Smoke-Tests auf prod sind grün (Version, Frontend, Web-Konsole) | TZ-S01 bis TZ-S03 | Pipeline; Workflow-Lauf | automatisch | Workflow rot; der Betrieb entscheidet über Rollback (Abschnitt 12) | |
+| G5-2 | Die Umgebungsprüfungen für prod sind grün (TZ-U01, U02, U04, U05); der Report liegt als Artifact | TZ-U01, TZ-U02, TZ-U04, TZ-U05 | Pipeline (`environmentTest`) | automatisch | wie G5-1 | |
+
+**Ausnahmen.** Die automatischen Kriterien kennen keine Ausnahme; wer sie umgehen will, ändert
+sie per Pull Request mit Begründung. Es gibt genau zwei bewilligte Abweichungen:
+
+- **«Freigegeben mit Auflagen»** bei Fehlern der Klasse «mittel» (G4-3). Bewilligt der Product
+  Owner, im Protokoll mit Auflage und Frist (spätestens im nächsten Release).
+- **Notfall-Hotfix** (Szenario C in `environments.md`): Die Abnahme wird auf den Fehlerbereich,
+  den Regressionstest und die Kern-Testfälle verkürzt. G1 bis G3, die Smoke-Tests und die
+  Umgebungsprüfungen bleiben unverändert. Bewilligen Product Owner und Betrieb gemeinsam; das
+  Protokoll wird spätestens am nächsten Arbeitstag vervollständigt.
+
+### Fehlerklassifikation
+
+| Klasse | Bedeutung | Beispiel aus TicTacTest | Freigabe nach prod |
+|---|---|---|---|
+| **kritisch** | Das Spiel ist nicht benutzbar, oder prod ist ungeschützt | Das Jar startet auf der Instanz nicht; Port 22 auf prod ist offen | verhindert |
+| **hoch** | Eine Kernfunktion liefert ein falsches Ergebnis oder stürzt ab; es gibt keinen Umweg | Die Gewinnerkennung meldet einen falschen Gewinner; ein Tippfehler beendet die Partie (der frühere Fehler im `HumanPlayer`) | verhindert |
+| **mittel** | Eine Funktion ist eingeschränkt, aber es gibt einen Umweg, und das Spiel bleibt spielbar | Die Versionsanzeige im Frontend zeigt «nicht verfügbar», obwohl das Spiel läuft; auf staging fehlt der STAGING-Hinweis | nur als «freigegeben mit Auflagen», mit Frist |
+| **gering** | Kosmetisch, ohne Auswirkung auf das Spielen | Tippfehler in den Spielregeln auf der Seite; eine Farbe passt nicht | nicht verhindert; ins Backlog |
+
+**Regel:** «kritisch» und «hoch» verhindern jede Freigabe nach prod, auch nach einem
+Rollback-Ziel (Abschnitt 12). Rückmeldungen aus der Validierung werden wie Fehler eingestuft.
+Die Einstufung nimmt die Testerin vor; im Zweifel gilt die höhere Klasse.
+
+---
+
+## 11. Freigabe nach prod
+
+Der Übergang von staging nach prod ist der kritischste: Danach trifft ein Fehler echte
+Spielerinnen und Spieler. Dieser Abschnitt beschreibt den Soll-Ablauf für ein Team von fünf
+bis acht Personen mit echten Spielenden und in 11.7, was davon ich allein umsetze.
+
+### 11.1 Rollen
+
+| Rolle | Aufgabe bei der Promotion nach prod |
+|---|---|
+| **Entwicklerin** | baut und taggt den Release, behebt Fehler, ergänzt Tests; gibt **nicht** frei, was sie selbst erstellt hat |
+| **Reviewerin** | prüft Pull Requests (G1-4) |
+| **Testerin** | führt die Abnahme-Testsuite auf staging durch, schreibt das Testprotokoll, stuft Fehler ein (G4-2, G4-3) |
+| **Product Owner** | validiert neue Funktionen («ist das, was gebaut wurde, das, was gewünscht war?»), fasst Rückmeldungen zusammen (G4-4), entscheidet bei Konflikten zwischen Verifikation und Validierung (11.5) |
+| **Betrieb** (Release Manager) | Required Reviewer im Environment `prod`: gibt die Promotion frei (G4-7), löst Rollbacks aus, verwaltet Zugangsdaten und Infrastruktur, beobachtet prod |
+| **Beta-Testende** | spielen auf staging und melden zurück, was unklar oder störend ist (G4-4) |
+
+### 11.2 Verifikation oder Validierung?
+
+*Verifikation:* Bauen wir das Produkt richtig (erfüllt es Anforderungen und Spezifikation)?
+*Validierung:* Bauen wir das richtige Produkt (hilft es den Nutzenden, und verwenden sie es wie
+gedacht)? Bis ein Release auf staging ist, wird vor allem verifiziert. Auf staging läuft er so,
+wie ihn später die Spielenden sehen; erst dort ist Validierung möglich.
+
+| Kriterium (Gate G4) | Verifikation oder Validierung | Wer prüft |
+|---|---|---|
+| G4-1 G1 bis G3 erfüllt (Tests, Gates, Smoke, Umgebungsprüfung) | Verifikation | Pipeline |
+| G4-2 Abnahme-Testsuite bestanden | überwiegend Verifikation (Spielregeln im Frontend gegen die Anforderung); Bedienbarkeit im Browser streift die Validierung | Testerin |
+| G4-3 Fehlerklassen | Verifikation (Abgleich mit der Anforderung) | Testerin, Product Owner bestätigt |
+| G4-4 Rückmeldungen der Nutzenden | **Validierung** | Product Owner, Beta-Testende, Team |
+| G4-5 gleiches Artefakt, Entscheid im Protokoll | Verifikation | Pipeline |
+| G4-6 Abnahme nicht veraltet | Verifikation | Pipeline |
+| G4-7 Freigabe | Entscheid auf Grundlage von beidem | Betrieb |
+
+### 11.3 Validierung auf staging
+
+| Validierung | Wer | Dauer | Rückmeldung ins Team |
+|---|---|---|---|
+| **Abnahme neuer Funktionen:** Ist das, was gebaut wurde, das, was gewünscht war? | Product Owner | etwa 30 Minuten am Tag des Deployments | Kommentar im Pull Request bzw. im Testprotokoll |
+| **Dogfooding:** Das Team spielt die neue Version auf staging selbst, im Arbeitsalltag | alle im Team | 2 Arbeitstage | Issue mit dem Label `staging-feedback` |
+| **Beta-Testende:** Verstehen neue Spielerinnen und Spieler die Bedienung im Browser? Macht das Spiel gegen den Computer Spass, oder ist er zu stark (der `PerfectPlayer` verliert nie)? | 3 bis 5 ausgewählte Personen | je etwa 20 Minuten, innerhalb von 2 Tagen | Kurzes Formular mit drei Fragen; der Product Owner überträgt Befunde als Issues und fasst sie im Protokoll zusammen |
+
+Die Validierung läuft parallel zur Abnahme der Testerin. Die Frist von 7 Kalendertagen aus G4-6
+umfasst beides.
+
+### 11.4 Wer darf freigeben?
+
+Freigeben darf, wer im Environment `prod` als Required Reviewer eingetragen ist (Rolle
+*Betrieb*, mindestens zwei Personen, damit immer jemand erreichbar ist). Die Person, die den
+Release **erstellt** hat, darf ihn nicht freigeben (Vier-Augen-Prinzip): Wer Code geschrieben
+und getaggt hat, beurteilt ihn mit Betriebsblindheit. GitHub bietet dafür die Einstellung
+«Prevent self-review» am Environment. Wer den Release **abgenommen** hat (die Testerin), darf
+freigeben: Sie kennt das Testprotokoll am besten und hat den Release nicht gebaut.
+
+### 11.5 Konflikt: Verifikation grün, Beta-Testende finden die Bedienung verwirrend
+
+Ob der Release nach prod darf, **entscheidet der Product Owner**, nicht die Entwicklerin und
+nicht der Betrieb. Die Rückmeldung wird wie ein Fehler eingestuft (Fehlerklassifikation):
+
+- Spielende können das Spiel trotz der Verwirrung nutzen (Klasse «mittel»): «freigegeben mit
+  Auflagen», die Verbesserung kommt in den nächsten Release, bei Bedarf mit Hinweis auf der Seite.
+- Spielende kommen nicht zum Spielen (Klasse «hoch»): abgelehnt.
+
+Der Betrieb gibt gegen ein Nein des Product Owners nicht frei. Die Entscheidung mit Begründung
+steht im Protokoll.
+
+### 11.6 Grundlage, Gültigkeit und abgelehnter Release
+
+**Worauf stützt sich die Freigabe?** Auf drei Dinge: (1) die Resultate der Gates G1 bis G3
+(Workflow-Läufe), (2) das Testprotokoll der Abnahme `docs/abnahme/<version>.md` mit Entscheid
+und Fehlerklassen, (3) die Rückmeldungen der Validierung, zusammengefasst im Protokoll. Der
+Link zum Protokoll steht im Freigabe-Kommentar bzw. im Release.
+
+**Wie lange ist eine Freigabe gültig?** Sie gilt nur für **diese Version** (Tag und Prüfsumme
+des Jars) und nur, solange (a) die Abnahme höchstens 7 Kalendertage alt ist, (b) staging noch
+auf dieser Version läuft und (c) kein «kritischer» oder «hoher» Fehler bekannt wurde. Vergehen
+Tage zwischen Abnahme und Promotion, gilt: Läuft eine der Bedingungen ab, wiederholt die
+Testerin die Abnahme (mindestens Smoke-Tests, Umgebungsprüfungen und die Kern-Testfälle) und
+trägt das Datum im Protokoll nach. Abgelaufene AWS-Zugangsdaten (Learner Lab) ändern die
+Gültigkeit nicht; der Workflow bricht mit einer klaren Meldung ab und wird nach der Erneuerung
+der Zugangsdaten wiederholt (`docs/deployment.md`).
+
+**Abgelehnter Release (Szenario B in `environments.md`).** Er wird im Protokoll mit dem Entscheid
+«abgelehnt» festgehalten, und der GitHub-Release wird als *Pre-release* markiert (Hinweis für
+Menschen). Technisch erzwungen wird es dort, wo jedes Deployment nach prod durchläuft: Der
+Deploy-Workflow prüft bei `environment = prod` (G4-5), dass das Protokoll der Version den Entscheid
+«freigegeben» oder «freigegeben mit Auflagen» enthält und keinen Widerruf. Die Prüfung gilt für
+die Promotion **und** für einen manuellen Start (Re-Deploy, Rollback), sodass ein abgelehnter
+Release prod auch von Hand nicht erreicht. Behoben wird der Fehler im nächsten Release; prod
+erhält dann alle Änderungen seit der laufenden Version, auch die aus dem abgelehnten Release
+(Szenario B: die Änderungserkennung vergleicht mit der Version auf prod).
+
+### 11.7 Meine Realität als Einzelperson
+
+| Was ich umsetze | Was nicht geht |
+|---|---|
+| Alle automatischen Gates (G1-1 bis G1-3, G2, G3, G4-1, G4-5, G4-6, G5) | Code Review durch eine zweite Person (G1-4): Die Pull Requests merge ich selbst (offener Punkt 5) |
+| Abnahme-Testsuite und schriftliches Testprotokoll mit Fehlerklassen und Entscheid (G4-2, G4-3) | Vier-Augen-Prinzip bei der Freigabe: «Prevent self-review» schaltet mich aus, deshalb ist es aus |
+| Freigabe als bewusster Klick im Environment `prod` (Required Reviewer bin ich selbst) | Rollen Testerin, Product Owner, Betrieb, Beta-Testende: Alles bin ich |
+| Schriftliche Abnahme-Testfälle **vor** dem Test, nicht nach Gefühl | Validierung durch echte Nutzende (G4-4) |
+
+**Was geht verloren,** wenn dieselbe Person entwickelt, abnimmt und freigibt: das Gegenlesen
+(Betriebsblindheit: Ich teste, was ich ohnehin erwarte), die unabhängige Einschätzung der
+Schwere eines Fehlers und die Validierung, ob andere das Spiel verstehen. Die Freigabe ist dann
+eher ein Protokoll meiner eigenen Entscheidung als eine Kontrolle.
+
+**Wie ich damit umgehe:** Alles, was sich automatisieren lässt, ist automatisiert und lässt sich
+nicht umgehen (auch nicht von mir selbst, G4-5). Die Abnahme folgt einer vorher geschriebenen
+Testsuite und einem Protokoll. Zwischen Abnahme und Freigabe liegt eine Pause von mindestens
+einer Stunde, in der ich das Protokoll noch einmal lese. Mitlernende oder die Lehrperson
+spielen die Version als Beta-Testende, wenn sie Zeit haben, und ihre Rückmeldungen kommen als
+Issues ins Protokoll. Die zwei Ausnahmen G1-4 und G4-7 sind hier bewusst als nicht erfüllbar
+ausgewiesen und nicht als «erfüllt» abgehakt.
+
+---
+
+## 12. Rollback
+
+Ein Rollback setzt prod auf eine frühere Version zurück. Das technische Vorgehen steht in
+[`environments.md`](environments.md), Abschnitt 4.4 (Workflow «Deploy» mit früherer Version,
+beide Teile, `environment = prod`). Hier stehen die Bedingungen.
+
+**Gelten dieselben Bedingungen wie bei einer Promotion?** Nein, verkürzt. Ein Rollback ist ein
+Notfallmittel und muss in wenigen Minuten gehen; das Artefakt wurde schon einmal geprüft.
+
+| Bedingung | Promotion | Rollback |
+|---|---|---|
+| Gates G1 bis G3 für die Zielversion | ja, neu | nein (liegen aus der damaligen Promotion vor) |
+| Abnahme, Validierung (G4-2 bis G4-4, G4-6) | ja | nein |
+| Artefakt aus dem GitHub-Release, nichts neu gebaut | ja | ja |
+| Entscheid im Protokoll «freigegeben» oder «freigegeben mit Auflagen», kein Widerruf (G4-5) | ja | **ja, auch hier** |
+| Freigabe im Environment `prod` | ja | **ja**, durch den Betrieb (eine zweite berechtigte Person), Begründung im Kommentar |
+| Smoke-Tests und Umgebungsprüfungen danach (G5) | ja | **ja** |
+
+**Wer darf auslösen?** Der Betrieb (Release Manager, auch dessen Stellvertretung). Jede andere
+Person meldet den Fehler und lässt zurücksetzen. Die Freigabe im Environment `prod` ist technisch
+nicht umgehbar; mit zwei Berechtigten bleibt das Vier-Augen-Prinzip auch im Notfall in Minuten
+möglich.
+
+**Auf welche Versionen darf zurückgesetzt werden?**
+
+- nur auf Versionen mit Entscheid «freigegeben» oder «freigegeben mit Auflagen» im Protokoll,
+  also nie auf einen abgelehnten oder widerrufenen Release;
+- in der Regel auf die letzte gute Version, die auf prod lief; auf ältere nur, wenn der Betrieb
+  Konfiguration (und, falls es Daten gäbe, deren Format) als verträglich geprüft hat;
+- nie auf eine Version mit bekanntem Fehler der Klasse «kritisch» oder «hoch».
+
+Der Release, von dem zurückgesetzt wird, bekommt im Protokoll einen **Widerruf** (Datum,
+Begründung) und darf nicht erneut befördert werden. Der Fehler wird im normalen Ablauf oder
+als Hotfix behoben (Szenario D).
+
+**Wie wird nach einem Rollback geprüft, dass prod wieder funktioniert?** Der Deploy-Workflow
+prüft die Versionsabfrage und führt danach dieselben Kriterien aus wie nach einer Promotion
+(G5): Smoke-Tests und Umgebungsprüfungen. Zusätzlich spielt der Betrieb eine Partie von Hand.
+Ist ein Kriterium rot, wird eskaliert: weiterer Rollback auf die vorletzte gute Version oder
+Hotfix. Der Vorfall wird als Issue festgehalten (Version vorher und nachher, Ursache, Zeit).
+
+---
+
+## 13. Kapazität (theoretisch)
+
+Die Web-Konsole startet für jede Verbindung eine eigene JVM, und die Instanz (`t2.micro`) hat
+nur wenig Arbeitsspeicher. Dieser Abschnitt ist **theoretisch**; es gibt keine Messwerte und
+keinen Lasttest. Die Zahlen sind Annahmen, die geprüft werden müssten.
+
+### Anforderung (TZ-N01)
+
+> prod trägt **10 gleichzeitige Partien** (Verbindungen zur Web-Konsole). Dabei erscheint das
+> Spielfeld bei mindestens 95 % der neuen Verbindungen innerhalb von **3 Sekunden**, es gibt
+> keinen Out-of-Memory-Abbruch und keinen Neustart des Dienstes, und die Instanz hat
+> mindestens **150 MB** verfügbaren Arbeitsspeicher (`MemAvailable`).
+
+**Begründung:** Das Team besteht aus fünf bis acht Personen, dazu kommen einige Beta-Testende;
+gleichzeitig spielen werden realistisch höchstens acht. Zehn gibt eine Reserve von gut 25 % und
+entspricht dem Limit `max_clients = 10` in OpenTofu. 3 Sekunden sind die Zeit, nach der jemand
+auf eine leere Seite zu warten beginnt, sich zu fragen, ob sie kaputt ist.
+
+### Abschätzung
+
+| Grösse | Annahme | Woher die Angabe |
+|---|---|---|
+| Arbeitsspeicher der Instanz | 1 GB (`t2.micro`) | AWS-Dokumentation zum Instanztyp |
+| Grundlast (Betriebssystem, SSM-Agent, nginx, ttyd) | 350 bis 450 MB | `free -m` auf der leeren Instanz (staging) |
+| Speicher pro Partie | etwa 40 MB (eine kleine JVM mit Resident Set Size); im Code von OpenTofu steht dieselbe Annahme | `ps -o rss` der `java`-Prozesse bei 1, 5 und 10 Verbindungen; zur Kontrolle `-XX:NativeMemoryTracking=summary` |
+| Verfügbar für Partien | 1000 MB − 400 MB = etwa 600 MB | Rechnung |
+| Partien, die passen | 600 MB / 40 MB = **etwa 15**; mit Reserve für Spitzen und Dateicache **10 bis 12** | Rechnung |
+
+Ein zweiter Engpass ist die **CPU**: Eine JVM zu starten braucht etwa eine CPU-Sekunde, die
+Instanz hat einen Kern, und `t2.micro` rechnet mit CPU-Guthaben (Basisleistung etwa 10 %). Wenn
+zehn Personen gleichzeitig verbinden, startet das etwa zehn JVMs auf einem Kern; das Spielfeld
+erscheint dann nach mehreren Sekunden, und ein aufgebrauchtes Guthaben verlangsamt alles weiter.
+Der Speicher wird also vermutlich nicht der erste Engpass sein, sondern die Startzeit.
+
+### Lasttest planen
+
+- **Umgebung:** staging (gleicher Instanztyp, gleiche Konfiguration), nicht prod: Die Last träfe
+  echte Spielende, ein Speichermangel würde den Dienst auf prod beenden, und das verbrauchte
+  CPU-Guthaben würde prod danach verlangsamen.
+- **Werkzeug:** k6 (Skripte in JavaScript; für WebSockets gibt es das Modul `k6/websockets`).
+  Alternativen: Gatling, Locust, Artillery oder JMeter mit WebSocket-Plugin. ttyd spricht
+  WebSocket, das Skript muss das Handshake-Format von ttyd nachbilden; Vorlage ist der Code der
+  Seite, die ttyd ausliefert.
+- **Szenario:** Anstieg von 0 auf 10 gleichzeitige Verbindungen in 30 Sekunden, 5 Minuten halten.
+  Jede virtuelle Nutzerin verbindet, wartet auf das Spielfeld, spielt mit 2 bis 5 Sekunden
+  Denkpause eine ganze Partie, trennt und verbindet neu. Danach 1 Minute lang 12 Verbindungen,
+  um das Verhalten über der Grenze zu sehen.
+- **Gemessen wird:** Zeit bis zum ersten Spielfeld (95. Perzentil), Fehlerrate der Verbindungen,
+  `MemAvailable` und Anzahl `java`-Prozesse auf der Instanz (alle 10 Sekunden über SSM),
+  CPU-Guthaben (CloudWatch), Neustarts von `tictactest.service`.
+- **Bestanden**, wenn das 95. Perzentil unter 3 Sekunden bleibt, keine Verbindung bei 10 Nutzenden
+  fehlschlägt, `MemAvailable` über 150 MB bleibt und der Dienst nicht neu startet.
+  **Abbruch**, wenn die Fehlerrate über 5 % steigt, `MemAvailable` unter 50 MB fällt oder der
+  Dienst neu startet.
+
+### Aussagekraft, wenn staging kleiner ist als prod
+
+Ist staging **kleiner**, zeigt ein bestandener Test nur eine untere Schranke: Auf prod würde es
+vermutlich ebenfalls reichen, garantiert ist es nicht, weil sich Engpässe verschieben (CPU
+statt Speicher, Netzwerk, `max_clients`). Fällt der Test durch, sagt er über prod fast nichts.
+Deshalb haben staging und prod denselben Instanztyp (`environments.md`, Abschnitt 2.1); nur
+`max_clients` und die Grösse dürfen abweichen, und der Lasttest läuft mit den Werten von prod.
+
+### Verhalten bei Überlast
+
+Wollen mehr Personen spielen, als die Instanz verträgt, passiert ohne Grenze vermutlich Folgendes:
+Jede Verbindung startet eine JVM, der Speicher geht aus, der Kernel beendet einen Prozess
+(Out-of-Memory-Killer), und **alle** laufenden Partien brechen ab. Mit `max_clients = 10` weist
+ttyd weitere Verbindungen ab; die bestehenden Partien laufen weiter. Wünschenswert ist:
+
+- eine **harte Obergrenze** (`max_clients`), die kleiner ist als das, was der Speicher trägt;
+- eine **verständliche Meldung** im Frontend («Gerade sind alle Plätze besetzt, bitte später
+  noch einmal»), statt eines leeren Rahmens; 📄 das Frontend kennt das heute nicht;
+- bestehende Partien bleiben unberührt, die neue Verbindung wird abgewiesen;
+- ein Alarm (📄 CloudWatch), wenn die Grenze oft erreicht wird: ein Zeichen für eine grössere
+  Instanz.

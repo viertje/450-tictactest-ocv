@@ -115,7 +115,7 @@ Ja: ein reines Lernprojekt, ein persönlicher Prototyp oder ein internes Werkzeu
 | **Secrets und Zugangsdaten** | lokal (`~/.aws-school`), nie im Repository | eigene GitHub Secrets und Variables im Environment `staging` | eigene Secrets und Variables im Environment `prod`, nie mit staging geteilt. Im Learner Lab laufen die AWS-Zugangsdaten nach der Session (ca. 4 h) ab und werden mit `scripts/refresh-aws-secrets.ps1` erneuert. |
 | **Rollback möglich?** | nicht nötig (lokal neu bauen) | ja: Workflow «Deploy» mit einer früheren Version | ja: Workflow «Deploy» mit einer früheren Version (nichts wird neu gebaut, Ziel: wenige Minuten) |
 | **Kosten** | keine | tief (`t2.micro`); 📄 kann ausserhalb der Abnahme heruntergefahren werden | laufend, Hauptposten |
-| **Welche Tests laufen?** | Unit-, E2E- und Architekturtests lokal (`./gradlew build`) | dieselben Tests in CI vor dem Release (Coverage-Gate 90 % Branch, PIT 90 %), danach Smoke-Test nach dem Deployment (Version stimmt, `config.js` intakt) und Abnahme (Details in Auftrag 450-1) | nur Smoke-Test nach dem Deployment (Versionsprüfung), keine destruktiven Tests |
+| **Welche Tests laufen?** | Unit-, E2E- und Architekturtests lokal (`./gradlew build`) | dieselben Tests in CI vor dem Release (Coverage-Gate 90 % Branch, PIT 90 %), danach Smoke-Tests nach dem Deployment (Version stimmt, `config.js` intakt), Umgebungsprüfungen und Abnahme (Details: Testkonzept, Abschnitt 6) | nur Smoke-Tests und Umgebungsprüfungen nach dem Deployment (lesend, verändern nichts); keine Unit-, E2E-, Abnahme-, Last- oder destruktiven Tests (Details: Testkonzept, Abschnitt 6) |
 | **Isolation** | Rechner der Entwicklerin | eigenes Ressourcen-Set (`name_prefix`), eigener OpenTofu-State, eigene Variables | eigenes Ressourcen-Set (`name_prefix`), eigener OpenTofu-State, eigene Variables · 📄 eigener AWS-Account (im Learner Lab gibt es nur ein Konto) |
 
 ### 2.2 Was ist umgesetzt, was nur konzeptionell?
@@ -126,7 +126,7 @@ Ja: ein reines Lernprojekt, ein persönlicher Prototyp oder ein internes Werkzeu
 | Gleiches Artefakt für staging und prod (build once, deploy many) | 🔧 umgesetzt |
 | Konfiguration pro Umgebung (Name, URL, Log-Level) | 🔧 umgesetzt |
 | Erkennbarer Umgebungsname (Banner, Suffix) | 🔧 umgesetzt |
-| Freigabe vor prod (Promotion) | 🔧 umgesetzt (Bedingungen in Auftrag 450-1) |
+| Freigabe vor prod (Promotion) | 🔧 umgesetzt (Bedingungen: Testkonzept, Abschnitte 10 und 11) |
 | Rollback über früheres Artefakt | 🔧 umgesetzt |
 | Daten, Backups, Restore, Datenmigration | 📄 konzeptionell (TicTacTest speichert heute keine Daten) |
 | Alarme/Monitoring (CloudWatch o. Ä.) | 📄 konzeptionell |
@@ -165,7 +165,7 @@ Ja: ein reines Lernprojekt, ein persönlicher Prototyp oder ein internes Werkzeu
 2. **Getrennte Zugangsdaten und Rechte:** prod-Zugriff nur für wenige und nur bei Bedarf; Deployment nach prod nur über die Pipeline.
 3. **Freigabe in der Pipeline:** Deployment nach prod nur nach manueller Freigabe (GitHub Environment `prod` mit Required Reviewers).
 4. **Version abfragbar:** Ein Endpunkt bzw. eine Datei zeigt Umgebung und Version, damit man vor jedem Test prüfen kann, wo man ist.
-5. **Keine Tests mit Schreibzugriff auf prod:** automatisierte Tests laufen nur gegen dev/staging. Auf prod gibt es nur Smoke-Tests, die nichts verändern.
+5. **Keine Tests mit Schreibzugriff auf prod:** automatisierte Tests laufen nur gegen dev/staging. Auf prod laufen nur Smoke-Tests und Umgebungsprüfungen, die lesen und nichts verändern.
 
 ### 2.4 Vergleich mit einer anderen Gruppe
 
@@ -183,7 +183,7 @@ In allen Szenarien gelten diese Annahmen:
 
 - Releases entstehen durch einen Tag `vX.Y.Z` und werden **einmal** gebaut (GitHub-Release mit Jar und Frontend-Bundle).
 - Die Artefakte eines Releases sind unveränderlich. Ein Fehler wird durch einen **neuen** Release behoben, nie durch Verschieben eines Tags.
-- Jeder Schritt nach prod ist eine bewusste Freigabe. Die Kriterien (was geprüft wird, wer entscheidet) legen wir in Auftrag 450-1 fest.
+- Jeder Schritt nach prod ist eine bewusste Freigabe. Die Kriterien (was geprüft wird, wer entscheidet) stehen im Testkonzept (Abschnitte 10 und 11).
 
 ### Szenario A: Normale Promotion
 
@@ -215,7 +215,7 @@ v1.2.0 läuft auf staging und prod. Wir erstellen v1.3.0, nehmen es auf staging 
 3. **Vor dem Deployment nach prod:** explizite Freigabe (GitHub Environment `prod` mit Reviewer).
 4. **Nach dem Deployment nach prod:** Smoke-Test/Gesundheitsprüfung entscheidet über Rollback.
 
-(Was dort geprüft wird und wer entscheidet: Auftrag 450-1.)
+(Was dort geprüft wird und wer entscheidet: Testkonzept, Abschnitt 10.)
 
 ### Szenario B: Abgelehnter Release
 
@@ -364,7 +364,7 @@ flowchart LR
   D1 -->|"ja: Merge nach main"| C["Tag vX.Y.Z auf main<br/>GitHub-Release: Jar + Frontend<br/>(einmal gebaut)"]
   D1 -->|"nein"| A
   C -->|"automatisch"| S["staging (AWS)<br/>Artefakt vX.Y.Z"]
-  S --> D2{{"Entscheid 2:<br/>Abnahme bestanden?<br/>(Kriterien: Auftrag 450-1)"}}
+  S --> D2{{"Entscheid 2:<br/>Abnahme bestanden?<br/>(Kriterien: Testkonzept)"}}
   D2 -->|"nein: abgelehnt"| A
   D2 -->|"ja"| D3{{"Entscheid 3:<br/>Freigabe prod<br/>(manuell, Reviewer)"}}
   D3 -->|"Freigabe"| P["prod (AWS)<br/>dasselbe Artefakt vX.Y.Z"]
@@ -427,18 +427,18 @@ flowchart TD
 - **Wie:** Workflow «Deploy» (`workflow_dispatch`) mit der Version der letzten guten Version und **beiden** Teilen (Backend und Frontend). Es wird das bestehende Artefakt aus dem GitHub-Release deployt: kein neuer Build, kein `tofu apply`. Danach prüft der Workflow die Versionsabfrage.
 - **Wohin:** Nur in die betroffene Umgebung (meistens prod), über die Eingabe `environment` des Workflows (324-3). Staging bleibt auf dem Stand, auf dem der Fehler reproduziert werden kann.
 - **Änderungserkennung:** wird beim Rollback nicht benutzt, es werden immer beide Teile gesetzt.
-- **Danach:** Der Fehler wird im normalen Ablauf (oder als Hotfix, falls nötig) behoben. Der fehlerhafte Release wird als nicht freigegeben markiert und darf nicht erneut befördert werden.
+- **Danach:** Der Fehler wird im normalen Ablauf (oder als Hotfix, falls nötig) behoben. Der fehlerhafte Release wird als nicht freigegeben markiert und darf nicht erneut befördert werden. Die Bedingungen für einen Rollback (wer, auf welche Versionen, Prüfung danach) stehen im Testkonzept, Abschnitt 12.
 - **Grenze:** 📄 Bei Datenformat-Änderungen ist ein Rollback nur möglich, wenn die Daten abwärtskompatibel sind (siehe Szenario D). Sonst Hotfix.
 
 ---
 
 ## 5. Verweis auf das Testkonzept
 
-Welche Prüfungen auf welcher Umgebung laufen, welche Bedingungen für die Promotion von dev über staging nach prod erfüllt sein müssen (Quality Gates) und wer darüber entscheidet, steht im Testkonzept (Auftrag 450-1): [`Testkonzept.md`](Testkonzept.md). Das bestehende Testkonzept beschreibt in Abschnitt 6 nur DEV und CI, PROD gilt dort als «nicht vorhanden». Es wird in Auftrag 450-1 um staging, prod und die Promotion-Bedingungen ergänzt.
+Welche Prüfungen auf welcher Umgebung laufen, welche Bedingungen für die Promotion von dev über staging nach prod erfüllt sein müssen (Quality Gates) und wer darüber entscheidet, steht im Testkonzept (ab Version 0.5): [`Testkonzept.md`](Testkonzept.md). Abschnitt 6 beschreibt die Tests pro Umgebung, Abschnitt 10 die Quality Gates mit Fehlerklassifikation, Abschnitt 11 die Freigabe nach prod, Abschnitt 12 den Rollback und Abschnitt 13 die Kapazität.
 
 Weiterführende Dokumente: [`deployment.md`](deployment.md) (Aufbau und Deployment der Umgebung), [`../RELEASE.md`](../RELEASE.md) (Release-Prozess), [`CI-CD-Pipeline.md`](CI-CD-Pipeline.md) (Workflows).
 
-Die Entscheidungspunkte 1 bis 4 aus Abschnitt 4.1 sind dort mit konkreten Kriterien zu hinterlegen.
+Die Entscheidungspunkte 1 bis 4 aus Abschnitt 4.1 sind dort mit konkreten Kriterien hinterlegt (Gates G1 bis G5, Testkonzept Abschnitt 10).
 
 ## 6. Umgebungen mit OpenTofu umsetzen (Auftrag 324-2)
 
