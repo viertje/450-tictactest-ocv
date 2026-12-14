@@ -49,3 +49,8 @@ variable "max_clients" {
   type        = number
   default     = 10
 }
+
+variable "environment_name" {
+  description = "Name of the environment (staging or prod). It is written into the frontend's config.js, where the frontend shows it as a banner on every environment except prod."
+  type        = string
+}

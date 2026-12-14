@@ -41,6 +41,8 @@ module "tictactest" {
   # are part of the frontend URL and the key pair name is part of the instance: renaming them
   # would rebuild the running environment. The Environment tag marks it as staging instead.
   name_prefix = "tictactest"
+
+  environment_name = local.environment
 }
 
 # The resources used to live in the root module of infra/. These blocks tell OpenTofu that

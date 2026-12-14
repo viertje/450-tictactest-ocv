@@ -5,6 +5,7 @@
 //   cloud : the infrastructure (OpenTofu) writes its own config.js into the
 //           bucket; the frontend deployment must never overwrite it.
 window.TICTACTEST_CONFIG = {
+  environment: "local",
   consoleUrl: "http://localhost:7681",
   versionUrl: "http://localhost:8081/version"
 };

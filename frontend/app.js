@@ -21,6 +21,15 @@
       });
   }
 
+  // Every environment except prod announces itself, so nobody mistakes staging (or a local
+  // copy) for the real game. prod shows nothing. The name comes from config.js, never from here.
+  const environment = config?.environment;
+  if (environment && environment !== "prod") {
+    const banner = byId("environment-banner");
+    banner.textContent = environment.toUpperCase() + " – Testumgebung, nicht das echte Spiel";
+    banner.hidden = false;
+  }
+
   // The frontend's own version is a file inside the release archive, next to this script.
   showVersion("frontend-version", "version.txt");
 

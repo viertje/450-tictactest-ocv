@@ -36,6 +36,8 @@ module "tictactest" {
   region      = var.region
   name_prefix = "tictactest-prod"
 
+  environment_name = local.environment
+
   # prod has its own SSH key, so a key of staging never opens prod and vice versa.
   public_key_path = var.public_key_path
 
