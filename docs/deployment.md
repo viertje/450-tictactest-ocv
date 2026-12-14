@@ -417,7 +417,7 @@ Ein Lauf hat vier Jobs:
 | Job | Läuft in | Prüft oder tut | Gate (Testkonzept) |
 |---|---|---|---|
 | `plan` | – | Release mit Jar und Frontend-Archiv existiert; `release.yml` war für den Tag erfolgreich; Protokoll `docs/abnahme/<Version>.md` auf `main` sagt «freigegeben» oder «freigegeben mit Auflagen», ist nicht widerrufen und höchstens 7 Tage alt; schreibt den **Link zum Protokoll** in die Zusammenfassung | G4-1, G4-5, G4-6 |
-| `staging-check` | Environment `staging` | beide Teile auf staging laufen in dieser Version; SHA-256 des Jars auf der Instanz = Release-Asset; jede ausgelieferte Frontend-Datei = Datei im Archiv | G4-5, G4-6 |
+| `staging-check` | Environment `staging` | pro Teil: der Code auf staging ist gleich dem des Releases (`detect-changes.sh`); SHA-256 des Jars auf der Instanz = Release-Asset der Version, die dort läuft; jede ausgelieferte Frontend-Datei = Datei im Archiv dieser Version | G4-5, G4-6 |
 | `deploy` | Environment `prod` | **wartet auf die Freigabe**; danach geänderte Teile deployen, Smoke-Tests, Prüfsumme | G4-7, G5-1 |
 | `environment-checks` | – | `environmentTest` gegen prod, Report als Artifact | G5-2 |
 
@@ -425,15 +425,20 @@ Die Freigebende sieht in der Zusammenfassung des Laufs, **bevor** sie freigibt: 
 Protokoll, den Entscheid darin und den Lauf von `release.yml`. Schlägt eines der automatischen Gates
 fehl, wird gar keine Freigabe verlangt.
 
-**Dieselben Artefakte:** Der Workflow baut nichts. Beide Jobs laden Jar und Archiv mit
-`gh release download v<Version>`. Der Beweis ist die Prüfsumme: `staging-check` und der Job
-`deploy` berechnen beide den SHA-256 des Release-Assets und vergleichen ihn mit dem Jar auf
-der jeweiligen Instanz. Die Zusammenfassung beider Läufe nennt denselben Wert.
+**Dieselben Artefakte:** Der Workflow baut nichts. Prod erhält pro Teil **genau die Dateien, die
+auf staging laufen**: Der Job `staging-check` stellt fest, welcher Release das ist, und der Job
+`deploy` lädt sie mit `gh release download` von genau diesem Release. Der Beweis ist die Prüfsumme:
+`staging-check` und `deploy` berechnen beide den SHA-256 des Release-Assets und vergleichen ihn mit
+dem Jar auf der jeweiligen Instanz. Die Zusammenfassung beider Läufe nennt denselben Wert.
 
-**Strenge Regel:** Läuft auf staging ein Teil in einer anderen Version als der Release
-(z. B. weil er dort als unverändert übersprungen wurde), blockiert `staging-check`. Der Weg:
-*Deploy* für staging mit `parts` = `all`, die Abnahme gilt für die Artefakte, die dann dort laufen.
-Das ist bewusst strenger als nötig: Was abgenommen wurde, ist exakt das, was nach prod geht.
+**Pro Teil, nicht pro Release:** Ein Teil, der sich in einem Release nicht geändert hat, wird auf
+staging übersprungen und läuft dort in der Version eines früheren Releases weiter (z. B. das Backend
+in 1.2.0, wenn 1.3.0 nur das Frontend ändert). Das ist kein Problem, solange der **Code gleich**
+ist: `staging-check` vergleicht den Code der laufenden Version mit dem des Releases, der befördert
+wird. Gleicher Code: das Jar von staging geht nach prod. Anderer Code (z. B. ein Hotfix-Release,
+während auf staging ein neuerer Stand läuft): Die Promotion bricht ab, und *Deploy* für staging mit
+`parts` = `all` und der Version des Releases bringt dort die richtigen Dateien. Genau dadurch nimmt
+ein Hotfix nichts von `main` oder von staging mit.
 
 **Abgelehnter Release:** `plan` bricht ab («not approved»). Das gilt für jeden Start, auch von
 Hand, und auch als Rollback-Ziel.
