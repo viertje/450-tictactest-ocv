@@ -469,26 +469,27 @@ hängen an den vier Entscheidungspunkten des Promotion-Ablaufs in
 **Lesehilfe.** *Art:* «automatisch» heisst, ein Werkzeug entscheidet eindeutig bestanden oder
 nicht bestanden. «Mensch» steht nur dort, wo das Urteil Verständnis oder Wahrnehmung braucht;
 die Begründung steht dabei. *Prüft / Dokumentation:* wer oder was prüft, und wo das Resultat
-steht. Die Spalte *Umsetzung in der Pipeline* ist bewusst leer und wird in Auftrag 324-3
-gefüllt (Job, Einstellung oder «nur organisatorisch»).
+steht. Die Spalte *Umsetzung in der Pipeline* sagt, wo das Kriterium technisch durchgesetzt wird
+(Workflow, Job, Einstellung) oder dass es nur organisatorisch gilt. Wo ein Workflow-Lauf rot
+wird, ist die Umgehung nur mit einer Änderung per Pull Request möglich, nicht durch Klicken.
 
 ### G1: Commit → `main` (Eintritt in `main`)
 
 | Nr. | Kriterium | Testziele | Prüft / Dokumentation | Art | Bei Nichterfüllung | Umsetzung in der Pipeline |
 |---|---|---|---|---|---|---|
-| G1-1 | `./gradlew build` ist grün: alle Unit-, Integrations-, Architektur- und E2E-Tests bestanden | TZ-01 bis TZ-11 | Pipeline (`Build & Test`); Workflow-Lauf, Test-Report als Artifact | automatisch | Der Pull Request lässt sich nicht mergen (Branch Protection). Keine Ausnahme. | |
-| G1-2 | Branch Coverage (Unit- und E2E-Tests zusammen) mindestens 90 % | TZ-07 | Pipeline (JaCoCo-Gate in `build`); JaCoCo-Report als Artifact | automatisch | wie G1-1. Die Schwelle wird nur per Pull Request mit Begründung geändert. | |
-| G1-3 | Mutation Coverage (PIT, Unit-Tests) mindestens 90 % | TZ-01 bis TZ-03, TZ-06, TZ-09 | Pipeline (`Mutation testing`); PIT-Report als Artifact | automatisch | Workflow rot; Merge erst, wenn die Tests ergänzt sind. Keine Ausnahme. | |
-| G1-4 | Eine zweite Person hat den Pull Request durchgesehen (Code Review) | TZ-07, TZ-11 | Reviewerin; Review im Pull Request | Mensch: Ob ein Test das Richtige prüft und der Code verständlich ist, lässt sich nicht mechanisch feststellen | Der Pull Request bleibt offen. Ausnahme als Einzelperson: Abschnitt 11.7. | |
+| G1-1 | `./gradlew build` ist grün: alle Unit-, Integrations-, Architektur- und E2E-Tests bestanden | TZ-01 bis TZ-11 | Pipeline (`Build & Test`); Workflow-Lauf, Test-Report als Artifact | automatisch | Der Pull Request lässt sich nicht mergen (Branch Protection). Keine Ausnahme. |  **Technisch:** `build.yml`, Job `Build & Test` (auf jedem Push und Pull Request); Branch Protection auf `main` verlangt den Check |
+| G1-2 | Branch Coverage (Unit- und E2E-Tests zusammen) mindestens 90 % | TZ-07 | Pipeline (JaCoCo-Gate in `build`); JaCoCo-Report als Artifact | automatisch | wie G1-1. Die Schwelle wird nur per Pull Request mit Begründung geändert. |  **Technisch:** `jacocoTestCoverageVerification` ist Teil von `./gradlew build` (`build.yml`); die Schwelle steht in `build.gradle` |
+| G1-3 | Mutation Coverage (PIT, Unit-Tests) mindestens 90 % | TZ-01 bis TZ-03, TZ-06, TZ-09 | Pipeline (`Mutation testing`); PIT-Report als Artifact | automatisch | Workflow rot; Merge erst, wenn die Tests ergänzt sind. Keine Ausnahme. |  **Technisch:** `mutationtesting.yml`, Job `Run PIT mutation testing`; Schwelle in `build.gradle` |
+| G1-4 | Eine zweite Person hat den Pull Request durchgesehen (Code Review) | TZ-07, TZ-11 | Reviewerin; Review im Pull Request | Mensch: Ob ein Test das Richtige prüft und der Code verständlich ist, lässt sich nicht mechanisch feststellen | Der Pull Request bleibt offen. Ausnahme als Einzelperson: Abschnitt 11.7. |  **Nur organisatorisch** (als Einzelperson nicht erfüllbar, 11.7). In einem Team: Branch Protection «Require approvals» und `CODEOWNERS` |
 
 ### G2: `main` → Release (Tag)
 
 | Nr. | Kriterium | Testziele | Prüft / Dokumentation | Art | Bei Nichterfüllung | Umsetzung in der Pipeline |
 |---|---|---|---|---|---|---|
-| G2-1 | Der getaggte Commit liegt auf `main` oder auf einem Branch `hotfix-*` | TZ-R01 | Pipeline (`verify` in `release.yml`) | automatisch | Kein Release. Der Tag wird nicht verschoben; Ursache beheben und mit neuer Patch-Version taggen. Keine Ausnahme. | |
-| G2-2 | `CHANGELOG.md` enthält den Eintrag `## X.Y.Z - Datum` für diese Version | TZ-R01 | Pipeline (`verify`) | automatisch | wie G2-1 | |
-| G2-3 | Build und alle Tests im Release-Workflow sind grün (im gepinnten Image) | TZ-01 bis TZ-11 | Pipeline (`build` in `release.yml`) | automatisch | Es wird nichts veröffentlicht. Keine Ausnahme. | |
-| G2-4 | Die Versionsnummer passt zur Änderung (PATCH Fehlerkorrektur, MINOR neue Funktion, MAJOR geänderte Bedienung oder Regeln) | TZ-R01 | Ersteller des Releases; Changelog-Eintrag, Prüfung im Review | Mensch: Ob eine Änderung das Verhalten für Spielende ändert, braucht ein Urteil | Falsche Nummer: ein neuer Release mit richtiger Nummer; der Tag bleibt unverändert | |
+| G2-1 | Der getaggte Commit liegt auf `main` oder auf einem Branch `hotfix-*` | TZ-R01 | Pipeline (`verify` in `release.yml`) | automatisch | Kein Release. Der Tag wird nicht verschoben; Ursache beheben und mit neuer Patch-Version taggen. Keine Ausnahme. |  **Technisch:** `release.yml`, Job `verify`, Schritt «Tagged commit must be on main or on its hotfix branch» (`main`, oder Branch `hotfix-<Version>` mit gleicher Nummer wie der Tag) |
+| G2-2 | `CHANGELOG.md` enthält den Eintrag `## X.Y.Z - Datum` für diese Version | TZ-R01 | Pipeline (`verify`) | automatisch | wie G2-1 |  **Technisch:** `release.yml`, Job `verify`, Schritt «CHANGELOG must contain an entry» |
+| G2-3 | Build und alle Tests im Release-Workflow sind grün (im gepinnten Image) | TZ-01 bis TZ-11 | Pipeline (`build` in `release.yml`) | automatisch | Es wird nichts veröffentlicht. Keine Ausnahme. |  **Technisch:** `release.yml`, Job `build` (`needs: verify`); `release` und `deploy` laufen nur bei Erfolg |
+| G2-4 | Die Versionsnummer passt zur Änderung (PATCH Fehlerkorrektur, MINOR neue Funktion, MAJOR geänderte Bedienung oder Regeln) | TZ-R01 | Ersteller des Releases; Changelog-Eintrag, Prüfung im Review | Mensch: Ob eine Änderung das Verhalten für Spielende ändert, braucht ein Urteil | Falsche Nummer: ein neuer Release mit richtiger Nummer; der Tag bleibt unverändert |  **Nur organisatorisch**: `RELEASE.md` (Tabelle PATCH/MINOR/MAJOR) und Review des Changelog-Eintrags |
 
 ### G3: Release → staging (Austritt: bereit zur Abnahme)
 
@@ -497,29 +498,29 @@ geschieht automatisch.
 
 | Nr. | Kriterium | Testziele | Prüft / Dokumentation | Art | Bei Nichterfüllung | Umsetzung in der Pipeline |
 |---|---|---|---|---|---|---|
-| G3-1 | Das Backend meldet die deployte Version (innert 2 Minuten) | TZ-S01 | Pipeline (Smoke-Test nach dem Deployment); Workflow-Lauf | automatisch | Der Release ist nicht abnahmefähig, die Abnahme beginnt nicht. Ursache beheben, neuer Release (Patch). Keine Ausnahme. | |
-| G3-2 | Das Frontend ist erreichbar, `version.txt` nennt die deployte Version, `config.js` enthält die Konsolen-URL | TZ-S02 | Pipeline (Smoke-Test) | automatisch | wie G3-1 | |
-| G3-3 | Die Web-Konsole ist erreichbar (HTTP 200 innert 5 Sekunden) | TZ-S03 | Pipeline (Smoke-Test) | automatisch | wie G3-1 | |
-| G3-4 | Die Umgebungsprüfungen für staging sind grün (TZ-U02, TZ-U03); der Report liegt als Artifact | TZ-U02, TZ-U03 | Pipeline (`environmentTest`); Report als Artifact | automatisch | wie G3-1 | |
+| G3-1 | Das Backend meldet die deployte Version (innert 2 Minuten) | TZ-S01 | Pipeline (Smoke-Test nach dem Deployment); Workflow-Lauf | automatisch | Der Release ist nicht abnahmefähig, die Abnahme beginnt nicht. Ursache beheben, neuer Release (Patch). Keine Ausnahme. |  **Technisch:** `deploy.yml`, Job `deploy`, Schritt «Smoke tests» (`scripts/smoke-test.sh`, wartet bis 2 Minuten); Fehler macht den Release-Lauf rot |
+| G3-2 | Das Frontend ist erreichbar, `version.txt` nennt die deployte Version, `config.js` enthält die Konsolen-URL | TZ-S02 | Pipeline (Smoke-Test) | automatisch | wie G3-1 |  **Technisch:** wie G3-1 (Prüfung von `version.txt`, `index.html`, `config.js`) |
+| G3-3 | Die Web-Konsole ist erreichbar (HTTP 200 innert 5 Sekunden) | TZ-S03 | Pipeline (Smoke-Test) | automatisch | wie G3-1 |  **Technisch:** wie G3-1 (HTTP 200 der Web-Konsole, URL aus `vars.CONSOLE_URL`) |
+| G3-4 | Die Umgebungsprüfungen für staging sind grün (TZ-U02, TZ-U03); der Report liegt als Artifact | TZ-U02, TZ-U03 | Pipeline (`environmentTest`); Report als Artifact | automatisch | wie G3-1 |  **Technisch:** `deploy.yml`, Job `environment-checks` (`./gradlew environmentTest`); Report als Artifact `environment-test-report-staging-<Version>` |
 
 ### G4: staging → prod (Eintritt in prod)
 
 | Nr. | Kriterium | Testziele | Prüft / Dokumentation | Art | Bei Nichterfüllung | Umsetzung in der Pipeline |
 |---|---|---|---|---|---|---|
-| G4-1 | G1 bis G3 sind für **genau diese Version** erfüllt | TZ-01 bis TZ-11, TZ-R01, TZ-S01 bis TZ-S03, TZ-U02, TZ-U03 | Pipeline (Prüfung vor dem Deployment nach prod); Workflow-Läufe | automatisch | Das Deployment nach prod wird nicht gestartet. Keine Ausnahme. | |
-| G4-2 | Alle Testfälle der Abnahme-Testsuite sind auf staging durchgeführt und bestanden | TZ-A01 | Testerin; Testprotokoll `docs/abnahme/<version>.md` | Mensch: Darstellung im Browser, Bedienbarkeit und Spielregeln im Frontend sind Wahrnehmung und nicht sinnvoll mechanisch zu prüfen | Der Release wird abgelehnt (11.6). Notfall-Hotfix: verkürzte Abnahme (11.6). | |
-| G4-3 | Kein offener Fehler der Klasse «kritisch» oder «hoch»; Fehler der Klasse «mittel» nur mit schriftlicher Auflage | TZ-A01 | Testerin klassifiziert, Product Owner bestätigt; Protokoll | Mensch: Die Schwere hängt von der Auswirkung auf Spielende ab und braucht ein Urteil | kritisch oder hoch: abgelehnt. mittel: «freigegeben mit Auflagen» durch den Product Owner, Behebung im nächsten Release | |
-| G4-4 | Die Rückmeldungen der Validierung (Dogfooding, Beta-Testende) liegen vor; keine offene Rückmeldung der Klasse «kritisch» oder «hoch» | TZ-V01 | Product Owner; Zusammenfassung im Protokoll, einzelne Rückmeldungen als Issues | Mensch: Validierung ist die Einschätzung durch Nutzende, nicht «bestanden / nicht bestanden» | Der Product Owner entscheidet (11.5) | |
-| G4-5 | Auf staging läuft genau dieses Artefakt (SHA-256 des Jars auf der Instanz gleich dem Jar im GitHub-Release), und das Protokoll nennt als Entscheid «freigegeben» oder «freigegeben mit Auflagen», ohne Widerruf | TZ-A01, TZ-R01 | Pipeline (Prüfung vor dem Deployment nach prod) | automatisch | Das Deployment wird abgebrochen, auch bei einem manuellen Start. Keine Ausnahme. | |
-| G4-6 | Die Abnahme ist höchstens 7 Kalendertage alt, und staging läuft noch auf dieser Version | TZ-A01 | Pipeline (Datum im Protokoll, Version auf staging) | automatisch | Neue Abnahme nötig (11.6) | |
-| G4-7 | Eine berechtigte Person gibt frei; sie hat den Release nicht erstellt | – | Required Reviewer im GitHub Environment `prod`; Freigabe-Eintrag und Kommentar mit Link zum Protokoll | Mensch: Die Freigabe ist eine Entscheidung mit Verantwortung für echte Spielende | Das Deployment wartet auf die Freigabe oder wird abgelehnt. Ausnahme als Einzelperson: 11.7. | |
+| G4-1 | G1 bis G3 sind für **genau diese Version** erfüllt | TZ-01 bis TZ-11, TZ-R01, TZ-S01 bis TZ-S03, TZ-U02, TZ-U03 | Pipeline (Prüfung vor dem Deployment nach prod); Workflow-Läufe | automatisch | Das Deployment nach prod wird nicht gestartet. Keine Ausnahme. |  **Technisch:** `deploy.yml`, Job `plan`, Schritt «Gate G4-1» (ein erfolgreicher Lauf von `release.yml` für den Tag, also Build, Tests, Smoke-Tests und Umgebungsprüfungen auf staging); wird auch bei manuellem Start geprüft |
+| G4-2 | Alle Testfälle der Abnahme-Testsuite sind auf staging durchgeführt und bestanden | TZ-A01 | Testerin; Testprotokoll `docs/abnahme/<version>.md` | Mensch: Darstellung im Browser, Bedienbarkeit und Spielregeln im Frontend sind Wahrnehmung und nicht sinnvoll mechanisch zu prüfen | Der Release wird abgelehnt (11.6). Notfall-Hotfix: verkürzte Abnahme (11.6). |  **Nur organisatorisch**: Das Testprotokoll `docs/abnahme/<Version>.md` ist die Grundlage. Technisch durchgesetzt wird nur das Ergebnis, der Entscheid (G4-5) |
+| G4-3 | Kein offener Fehler der Klasse «kritisch» oder «hoch»; Fehler der Klasse «mittel» nur mit schriftlicher Auflage | TZ-A01 | Testerin klassifiziert, Product Owner bestätigt; Protokoll | Mensch: Die Schwere hängt von der Auswirkung auf Spielende ab und braucht ein Urteil | kritisch oder hoch: abgelehnt. mittel: «freigegeben mit Auflagen» durch den Product Owner, Behebung im nächsten Release |  **Nur organisatorisch** (Einstufung im Protokoll); technisch wirkt sich das Ergebnis über den Entscheid aus (G4-5): «abgelehnt» sperrt prod |
+| G4-4 | Die Rückmeldungen der Validierung (Dogfooding, Beta-Testende) liegen vor; keine offene Rückmeldung der Klasse «kritisch» oder «hoch» | TZ-V01 | Product Owner; Zusammenfassung im Protokoll, einzelne Rückmeldungen als Issues | Mensch: Validierung ist die Einschätzung durch Nutzende, nicht «bestanden / nicht bestanden» | Der Product Owner entscheidet (11.5) |  **Nur organisatorisch**: Zusammenfassung im Protokoll, Issues mit Label `staging-feedback` |
+| G4-5 | Auf staging läuft genau dieses Artefakt (SHA-256 des Jars auf der Instanz gleich dem Jar im GitHub-Release), und das Protokoll nennt als Entscheid «freigegeben» oder «freigegeben mit Auflagen», ohne Widerruf | TZ-A01, TZ-R01 | Pipeline (Prüfung vor dem Deployment nach prod) | automatisch | Das Deployment wird abgebrochen, auch bei einem manuellen Start. Keine Ausnahme. |  **Technisch:** `deploy.yml`, Job `plan` (`scripts/check-release-protocol.sh`: Entscheid «freigegeben»/«freigegeben mit Auflagen», kein Widerruf) und Job `staging-check` (SHA-256 des Jars auf der Instanz gleich dem Release-Asset, jede ausgelieferte Frontend-Datei gleich der Datei im Archiv, beide Teile auf staging in genau dieser Version); der Job `deploy` wiederholt die Prüfsumme nach dem Deployment auf prod. Gilt für Promotion, manuellen Start und Rollback |
+| G4-6 | Die Abnahme ist höchstens 7 Kalendertage alt, und staging läuft noch auf dieser Version | TZ-A01 | Pipeline (Datum im Protokoll, Version auf staging) | automatisch | Neue Abnahme nötig (11.6) |  **Technisch:** `check-release-protocol.sh` (Abnahmedatum höchstens 7 Tage alt, Konfiguration `MAX_AGE_DAYS`) und `staging-check` (staging läuft noch auf dieser Version) |
+| G4-7 | Eine berechtigte Person gibt frei; sie hat den Release nicht erstellt | – | Required Reviewer im GitHub Environment `prod`; Freigabe-Eintrag und Kommentar mit Link zum Protokoll | Mensch: Die Freigabe ist eine Entscheidung mit Verantwortung für echte Spielende | Das Deployment wartet auf die Freigabe oder wird abgelehnt. Ausnahme als Einzelperson: 11.7. |  **Technisch:** GitHub Environment `prod`, Required Reviewers, der Job `deploy` wartet auf die Freigabe (`scripts/protect-environments.ps1`); «Prevent self-review» ist für die Einzelperson ausgeschaltet. Wer freigibt, findet den Protokoll-Link in der Zusammenfassung des Laufs (Job `plan`). Dass jemand anderes den Release erstellt hat, ist ohne zweite Person **nur organisatorisch** (11.7) |
 
 ### G5: nach dem Deployment auf prod (Austritt)
 
 | Nr. | Kriterium | Testziele | Prüft / Dokumentation | Art | Bei Nichterfüllung | Umsetzung in der Pipeline |
 |---|---|---|---|---|---|---|
-| G5-1 | Die Smoke-Tests auf prod sind grün (Version, Frontend, Web-Konsole) | TZ-S01 bis TZ-S03 | Pipeline; Workflow-Lauf | automatisch | Workflow rot; der Betrieb entscheidet über Rollback (Abschnitt 12) | |
-| G5-2 | Die Umgebungsprüfungen für prod sind grün (TZ-U01, U02, U04, U05); der Report liegt als Artifact | TZ-U01, TZ-U02, TZ-U04, TZ-U05 | Pipeline (`environmentTest`) | automatisch | wie G5-1 | |
+| G5-1 | Die Smoke-Tests auf prod sind grün (Version, Frontend, Web-Konsole) | TZ-S01 bis TZ-S03 | Pipeline; Workflow-Lauf | automatisch | Workflow rot; der Betrieb entscheidet über Rollback (Abschnitt 12) |  **Technisch:** `deploy.yml`, Job `deploy`, Schritt «Smoke tests» auf prod; rot, wenn ein Check fehlschlägt. Der Rollback selbst ist eine Entscheidung des Betriebs (**organisatorisch**) |
+| G5-2 | Die Umgebungsprüfungen für prod sind grün (TZ-U01, U02, U04, U05); der Report liegt als Artifact | TZ-U01, TZ-U02, TZ-U04, TZ-U05 | Pipeline (`environmentTest`) | automatisch | wie G5-1 |  **Technisch:** `deploy.yml`, Job `environment-checks` für prod; Report als Artifact `environment-test-report-prod-<Version>` |
 
 **Ausnahmen.** Die automatischen Kriterien kennen keine Ausnahme; wer sie umgehen will, ändert
 sie per Pull Request mit Begründung. Es gibt genau zwei bewilligte Abweichungen:
@@ -679,6 +680,8 @@ Notfallmittel und muss in wenigen Minuten gehen; das Artefakt wurde schon einmal
 | Entscheid im Protokoll «freigegeben» oder «freigegeben mit Auflagen», kein Widerruf (G4-5) | ja | **ja, auch hier** |
 | Freigabe im Environment `prod` | ja | **ja**, durch den Betrieb (eine zweite berechtigte Person), Begründung im Kommentar |
 | Smoke-Tests und Umgebungsprüfungen danach (G5) | ja | **ja** |
+
+**Wie wird ausgelöst?** Workflow `Deploy` von Hand: `environment = prod`, die gewünschte Version, Option `rollback`. Der Workflow prüft, dass die Zielversion älter ist als die laufende (sonst ist es eine Promotion mit allen Gates), dass das Protokoll der Zielversion «freigegeben» sagt und nicht widerrufen ist, wartet auf die Freigabe im Environment `prod` und führt danach Smoke-Tests und Umgebungsprüfungen aus. Das Frontend und das Jar werden aus dem Release der Zielversion geholt, nichts wird neu gebaut.
 
 **Wer darf auslösen?** Der Betrieb (Release Manager, auch dessen Stellvertretung). Jede andere
 Person meldet den Fehler und lässt zurücksetzen. Die Freigabe im Environment `prod` ist technisch

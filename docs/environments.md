@@ -554,7 +554,7 @@ beiden gleich, der Deploy-Job ist deshalb für beide identisch.
 | Environment-Variablen | `INSTANCE_ID`, `ARTIFACT_BUCKET`, `FRONTEND_BUCKET`, `VERSION_URL`, `FRONTEND_URL` aus den OpenTofu-Outputs der jeweiligen Umgebung |
 | Repository-Ebene | die drei AWS-Secrets und `AWS_REGION` (gleich für beide, ein Learner-Lab-Konto) |
 | Release-Deployment | `release.yml` ruft `deploy.yml` mit `environment: staging` auf. Ein Release landet wie bisher automatisch auf staging. |
-| Manuelles Deployment | Workflow «Deploy» mit Auswahl `staging` oder `prod`. Schutzregeln für prod (Freigabe, erlaubte Branches und Tags) folgen in Auftrag 324-3. |
+| Manuelles Deployment | Workflow «Deploy» mit Auswahl `staging` oder `prod`. Für prod gelten Gates, Freigabe und erlaubte Branches und Tags (Auftrag 324-3, `docs/deployment.md`). |
 | Nachweis: unterschiedliche Werte | Workflow `show-environment.yml` gibt die Variablen beider Environments aus (nur Variablen, keine Secrets). Läufe: [staging](https://github.com/viertje/450-tictactest-ocv/actions/runs/48094421960), [prod](https://github.com/viertje/450-tictactest-ocv/actions/runs/48094441893) |
 | Nachweis: Release nach staging | Release `v1.1.5` ([Lauf #8](https://github.com/viertje/450-tictactest-ocv/actions/runs/48095998209)): Der Job «Deploy 1.1.5 to staging» lief automatisch nach dem Tag-Push (19 s) und verlinkt die staging-Adresse. Danach meldete staging die Version 1.1.5, prod weiterhin 1.1.4. Die Änderungserkennung stufte Backend und Frontend als geändert ein, weil `deploy.yml` und `release.yml` angepasst wurden. |
 
