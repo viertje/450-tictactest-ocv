@@ -75,6 +75,7 @@ locals {
   # and the frontend deployment syncs with --exclude config.js, so it is never overwritten.
   config_js = <<-EOT
     window.TICTACTEST_CONFIG = {
+      environment: "${var.environment_name}",
       consoleUrl: "${local.console_url}",
       versionUrl: "${local.version_url}"
     };

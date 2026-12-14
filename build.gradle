@@ -32,7 +32,8 @@ test {
 	// through System.in/System.out and are noticeably slower than a plain unit test, so keeping
 	// them out of `test` is what keeps the everyday `./gradlew test` loop fast.
 	useJUnitPlatform {
-		excludeTags 'e2e'
+		// "environment" tests need a running staging or prod, so they have their own task too.
+		excludeTags 'e2e', 'environment'
 	}
 	finalizedBy jacocoTestReport
 }
@@ -68,6 +69,40 @@ tasks.register('e2eTest', Test) {
 	}
 	// Fail fast on the cheap unit tests before spending time on the slower E2E ones.
 	shouldRunAfter test
+}
+
+// Environment tests: check from OUTSIDE that a deployed environment (staging or prod) is
+// configured as the environment matrix demands. They need a running environment, so they are
+// NOT part of `test`, `check` or `build`; the pipeline runs them after every deployment.
+//
+// The target is passed in when the task is called, nothing is hard-wired: environment
+// variables TARGET_ENVIRONMENT, FRONTEND_URL, VERSION_URL, CONSOLE_URL (the names of the GitHub
+// Environment variables) or system properties -Dtictactest.<NAME>=... (see TargetEnvironment).
+//   .\scripts\run-environment-tests.ps1 -Environment prod
+tasks.register('environmentTest', Test) {
+	description = 'Checks a deployed environment from outside (staging or prod); target given by environment variables.'
+	group = 'verification'
+	testClassesDirs = sourceSets.test.output.classesDirs
+	classpath = sourceSets.test.runtimeClasspath
+	useJUnitPlatform {
+		includeTags 'environment'
+	}
+	// The result depends on a live system, not on our files: never report UP-TO-DATE or cached.
+	outputs.upToDateWhen { false }
+	// These tests execute none of our code, so they must not add coverage data.
+	jacoco {
+		enabled = false
+	}
+	// Forward -Dtictactest.* from the Gradle command line to the test JVM.
+	System.properties.each { key, value ->
+		if (key.toString().startsWith('tictactest.')) {
+			systemProperty key.toString(), value
+		}
+	}
+	testLogging {
+		events 'passed', 'skipped', 'failed'
+		showStandardStreams = true
+	}
 }
 
 // Wired into `check` (and therefore `build`, which CI already runs) so E2E tests run

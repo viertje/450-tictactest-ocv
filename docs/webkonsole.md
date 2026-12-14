@@ -95,8 +95,8 @@ Web-Konsole per `<iframe>` ein und zeigt die Versionen von Backend und Frontend.
 | Datei | Aufgabe |
 |---|---|
 | `index.html` | Aufbau der Seite; lädt zuerst `config.js`, dann `app.js` |
-| `config.js` | Einstellungen pro Umgebung: URL der Web-Konsole (`consoleUrl`) und der Versionsabfrage (`versionUrl`) |
-| `app.js` | Setzt die iframe-URL aus `config.js` und lädt die beiden Versionen |
+| `config.js` | Einstellungen pro Umgebung: Name der Umgebung (`environment`), URL der Web-Konsole (`consoleUrl`) und der Versionsabfrage (`versionUrl`) |
+| `app.js` | Setzt die iframe-URL aus `config.js`, lädt die beiden Versionen und zeigt auf jeder Umgebung ausser `prod` ein Banner mit dem Umgebungsnamen |
 | `version.txt` | Frontend-Version. Im Repository `0.0.0-SNAPSHOT`; der Release schreibt die Tag-Version ins Archiv |
 | `style.css` | Gestaltung |
 
