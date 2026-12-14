@@ -11,7 +11,9 @@ name: Deploy
 # Jobs:
 #   plan               automatic gates that need no environment (release exists, release run
 #                      green, acceptance protocol approved, not too old)
-#   staging-check      prod only: staging runs exactly the artifacts that go to prod (checksums)
+#   staging-check      prod only: staging runs, for each part, code equal to this release, and
+#                      the files there are the ones of the release it came from (checksums). Prod
+#                      receives exactly those files, never a rebuilt or a different one
 #   deploy             runs in the GitHub Environment of the target. For prod this job WAITS for
 #                      the required reviewers. Then: deploy changed parts, smoke tests, checksums
 #   environment-checks JUnit checks of the environment's configuration (Gradle environmentTest),
@@ -157,13 +159,21 @@ jobs:
 
   staging-check:
     # Gate G4-5: prod gets the artifacts that were accepted on staging. Before anybody is asked
-    # for approval, this job proves that staging runs exactly the files of this release.
-    name: Staging runs exactly v${{ inputs.version }}
+    # for approval, this job proves, PER PART (backend, frontend):
+    #   1. staging runs code that is equal to this release for that part (the part may have been
+    #      skipped on staging because it did not change: then an older release still carries the
+    #      same code), and
+    #   2. the files on staging are exactly the files of the release they came from.
+    # The deploy job then takes those very files for prod.
+    name: Staging runs the code of v${{ inputs.version }}
     needs: plan
     if: ${{ inputs.environment == 'prod' && !inputs.rollback }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    outputs:
+      backend_source: ${{ steps.versions.outputs.backend }}
+      frontend_source: ${{ steps.versions.outputs.frontend }}
     environment:
       name: staging
       url: ${{ vars.FRONTEND_URL }}
@@ -180,6 +190,9 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          # All tags: the code of two versions is compared.
+          fetch-depth: 0
 
       - name: Check AWS credentials
         run: |
@@ -188,21 +201,38 @@ jobs:
             exit 1
           fi
 
-      - name: Staging reports this version for both parts
+      - name: Staging runs the code of this release (per part)
+        id: versions
         run: |
-          eval "$(bash scripts/running-versions.sh | sed 's/^\(.*\)=\(.*\)$/RUNNING_\U\1\E=\2/')"
-          echo "staging runs backend $RUNNING_BACKEND and frontend $RUNNING_FRONTEND"
-          if [ "$RUNNING_BACKEND" != "$VERSION" ] || [ "$RUNNING_FRONTEND" != "$VERSION" ]; then
-            echo "::error::Staging does not run $VERSION in both parts (backend $RUNNING_BACKEND, frontend $RUNNING_FRONTEND). What was accepted must be what goes to prod. Run 'Deploy' for staging with version $VERSION and parts=all, repeat the acceptance if the artifacts changed, then start the promotion again."
-            exit 1
-          fi
+          RUNNING=$(bash scripts/running-versions.sh)
+          for part in backend frontend; do
+            running=$(sed -n "s/^$part=//p" <<< "$RUNNING")
+            if [ "$running" = "none" ]; then
+              echo "::error::Nothing runs on staging for the $part. Deploy $VERSION to staging first (Deploy, environment staging)."
+              exit 1
+            fi
+            changed=$(bash scripts/detect-changes.sh "$part" "$running" "$VERSION")
+            if [ "$changed" = "true" ]; then
+              echo "::error::Staging runs the $part of v$running, and its code differs from v$VERSION. What was accepted must be what goes to prod. Run 'Deploy' for staging with version $VERSION (parts=all), repeat the acceptance if the artifacts changed, then start the promotion again."
+              exit 1
+            fi
+            echo "$part: staging runs v$running, same code as v$VERSION"
+            echo "$part=$running" >> "$GITHUB_OUTPUT"
+          done
 
-      - name: Download release assets
-        run: gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" --dir assets
-
-      - name: The jar on the staging instance is the jar of the release (SHA-256)
+      - name: Download the release assets that staging runs
+        env:
+          BACKEND_SOURCE: ${{ steps.versions.outputs.backend }}
+          FRONTEND_SOURCE: ${{ steps.versions.outputs.frontend }}
         run: |
-          EXPECTED=$(sha256sum "assets/tictactest-$VERSION.jar" | cut -d' ' -f1)
+          gh release download "v$BACKEND_SOURCE" --repo "$GITHUB_REPOSITORY" --pattern "tictactest-$BACKEND_SOURCE.jar" --dir assets
+          gh release download "v$FRONTEND_SOURCE" --repo "$GITHUB_REPOSITORY" --pattern "tictactest-frontend-$FRONTEND_SOURCE.zip" --dir assets
+
+      - name: The jar on the staging instance is the jar of its release (SHA-256)
+        env:
+          BACKEND_SOURCE: ${{ steps.versions.outputs.backend }}
+        run: |
+          EXPECTED=$(sha256sum "assets/tictactest-$BACKEND_SOURCE.jar" | cut -d' ' -f1)
           COMMAND_ID=$(aws ssm send-command \
             --instance-ids "$INSTANCE_ID" \
             --document-name AWS-RunShellScript \
@@ -212,24 +242,27 @@ jobs:
           aws ssm wait command-executed --command-id "$COMMAND_ID" --instance-id "$INSTANCE_ID"
           ACTUAL=$(aws ssm get-command-invocation --command-id "$COMMAND_ID" --instance-id "$INSTANCE_ID" \
             --query StandardOutputContent --output text | awk '{print $1}')
-          echo "release asset: $EXPECTED"
-          echo "staging:       $ACTUAL"
+          echo "release asset v$BACKEND_SOURCE: $EXPECTED"
+          echo "staging:                    $ACTUAL"
           if [ "$EXPECTED" != "$ACTUAL" ]; then
-            echo "::error::The jar on staging is not the jar of release v$VERSION."
+            echo "::error::The jar on staging is not the jar of release v$BACKEND_SOURCE."
             exit 1
           fi
           echo "JAR_SHA=$EXPECTED" >> "$GITHUB_ENV"
 
-      - name: The frontend on staging is the archive of the release
+      - name: The frontend on staging is the archive of its release
+        env:
+          FRONTEND_SOURCE: ${{ steps.versions.outputs.frontend }}
         run: |
           mkdir site
-          unzip -q "assets/tictactest-frontend-$VERSION.zip" -d site
+          unzip -q "assets/tictactest-frontend-$FRONTEND_SOURCE.zip" -d site
           bash scripts/compare-frontend.sh site "$FRONTEND_URL"
 
       - name: Summary
         run: |
           {
-            echo "#### Staging runs v$VERSION"
+            echo "#### Staging runs the code of v$VERSION"
+            echo "- backend from release v${{ steps.versions.outputs.backend }}, frontend from release v${{ steps.versions.outputs.frontend }} (what prod will receive)"
             echo "- jar SHA-256 on staging = release asset: \`$JAR_SHA\`"
             echo "- frontend files on staging = release archive"
           } >> "$GITHUB_STEP_SUMMARY"
@@ -337,11 +370,35 @@ jobs:
             exit 1
           fi
 
+      - name: Which release does each part come from?
+        id: source
+        env:
+          STAGING_BACKEND: ${{ needs.staging-check.outputs.backend_source }}
+          STAGING_FRONTEND: ${{ needs.staging-check.outputs.frontend_source }}
+        run: |
+          # Promotion to prod: each part is the one that runs on staging (verified by the job
+          # staging-check: same code as the release, same files as its release). Everything
+          # else (staging, rollback): the version that was asked for.
+          if [ "$TARGET_ENVIRONMENT" = "prod" ] && [ "$ROLLBACK" != "true" ]; then
+            if [ -z "$STAGING_BACKEND" ] || [ -z "$STAGING_FRONTEND" ]; then
+              echo "::error::The staging check did not report which releases staging runs."
+              exit 1
+            fi
+            backend="$STAGING_BACKEND"; frontend="$STAGING_FRONTEND"
+          else
+            backend="$VERSION"; frontend="$VERSION"
+          fi
+          echo "backend=$backend" >> "$GITHUB_OUTPUT"
+          echo "frontend=$frontend" >> "$GITHUB_OUTPUT"
+          echo "Backend files come from release v$backend, frontend files from release v$frontend."
+
       - name: Decide which parts to deploy
         id: parts
         env:
           RUNNING_BACKEND: ${{ steps.running.outputs.backend }}
           RUNNING_FRONTEND: ${{ steps.running.outputs.frontend }}
+          SOURCE_BACKEND: ${{ steps.source.outputs.backend }}
+          SOURCE_FRONTEND: ${{ steps.source.outputs.frontend }}
         run: |
           case "$PARTS" in
             all) backend=true; frontend=true ;;
@@ -349,33 +406,40 @@ jobs:
             frontend) backend=false; frontend=true ;;
             auto)
               # Each part is compared with the version of THAT part running in THIS environment.
-              backend=$(bash scripts/detect-changes.sh backend "$RUNNING_BACKEND" "$VERSION")
-              frontend=$(bash scripts/detect-changes.sh frontend "$RUNNING_FRONTEND" "$VERSION") ;;
+              backend=$(bash scripts/detect-changes.sh backend "$RUNNING_BACKEND" "$SOURCE_BACKEND")
+              frontend=$(bash scripts/detect-changes.sh frontend "$RUNNING_FRONTEND" "$SOURCE_FRONTEND") ;;
           esac
           echo "backend=$backend" >> "$GITHUB_OUTPUT"
           echo "frontend=$frontend" >> "$GITHUB_OUTPUT"
           # Which version each part must report after the deployment (smoke tests): the new
           # one if the part is deployed, otherwise the one that keeps running.
-          if [ "$backend" = true ]; then echo "expected_backend=$VERSION" >> "$GITHUB_OUTPUT"; else echo "expected_backend=$RUNNING_BACKEND" >> "$GITHUB_OUTPUT"; fi
-          if [ "$frontend" = true ]; then echo "expected_frontend=$VERSION" >> "$GITHUB_OUTPUT"; else echo "expected_frontend=$RUNNING_FRONTEND" >> "$GITHUB_OUTPUT"; fi
+          if [ "$backend" = true ]; then echo "expected_backend=$SOURCE_BACKEND" >> "$GITHUB_OUTPUT"; else echo "expected_backend=$RUNNING_BACKEND" >> "$GITHUB_OUTPUT"; fi
+          if [ "$frontend" = true ]; then echo "expected_frontend=$SOURCE_FRONTEND" >> "$GITHUB_OUTPUT"; else echo "expected_frontend=$RUNNING_FRONTEND" >> "$GITHUB_OUTPUT"; fi
           echo "Deploying: backend=$backend frontend=$frontend (running: backend $RUNNING_BACKEND, frontend $RUNNING_FRONTEND)"
 
       - name: Download release assets
-        run: gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" --dir assets
+        env:
+          SOURCE_BACKEND: ${{ steps.source.outputs.backend }}
+          SOURCE_FRONTEND: ${{ steps.source.outputs.frontend }}
+        run: |
+          gh release download "v$SOURCE_BACKEND" --repo "$GITHUB_REPOSITORY" --pattern "tictactest-$SOURCE_BACKEND.jar" --dir assets
+          gh release download "v$SOURCE_FRONTEND" --repo "$GITHUB_REPOSITORY" --pattern "tictactest-frontend-$SOURCE_FRONTEND.zip" --dir assets
 
       - name: Deploy backend (jar)
         if: ${{ steps.parts.outputs.backend == 'true' }}
+        env:
+          SOURCE_BACKEND: ${{ steps.source.outputs.backend }}
         run: |
-          aws s3 cp "assets/tictactest-$VERSION.jar" \
-            "s3://$ARTIFACT_BUCKET/releases/$VERSION/tictactest-$VERSION.jar" --only-show-errors
+          aws s3 cp "assets/tictactest-$SOURCE_BACKEND.jar" \
+            "s3://$ARTIFACT_BUCKET/releases/$SOURCE_BACKEND/tictactest-$SOURCE_BACKEND.jar" --only-show-errors
 
           # The instance runs the deploy script (installed by OpenTofu); SSM needs no open
           # port and no SSH key in GitHub.
           COMMAND_ID=$(aws ssm send-command \
             --instance-ids "$INSTANCE_ID" \
             --document-name AWS-RunShellScript \
-            --comment "deploy $VERSION" \
-            --parameters "commands=[\"/usr/local/bin/tictactest-deploy $VERSION\"]" \
+            --comment "deploy $SOURCE_BACKEND" \
+            --parameters "commands=[\"/usr/local/bin/tictactest-deploy $SOURCE_BACKEND\"]" \
             --query Command.CommandId --output text)
 
           set +e
@@ -391,9 +455,11 @@ jobs:
 
       - name: Deploy frontend
         if: ${{ steps.parts.outputs.frontend == 'true' }}
+        env:
+          SOURCE_FRONTEND: ${{ steps.source.outputs.frontend }}
         run: |
           mkdir site
-          unzip -q "assets/tictactest-frontend-$VERSION.zip" -d site
+          unzip -q "assets/tictactest-frontend-$SOURCE_FRONTEND.zip" -d site
           # --delete removes files that no longer exist in this release.
           # --exclude config.js keeps the file OpenTofu wrote: excluded files are neither
           # uploaded nor deleted. Without it the archive's local config.js would overwrite
@@ -415,14 +481,16 @@ jobs:
         # The proof that nothing was rebuilt and nothing got lost on the way: the checksum of
         # the jar on the instance equals the release asset, and every served frontend file
         # equals the file in the archive. The staging-check job runs the same proof on staging.
+        env:
+          SOURCE_BACKEND: ${{ steps.source.outputs.backend }}
         run: |
           {
             echo "#### Artifacts on $TARGET_ENVIRONMENT"
           } >> "$GITHUB_STEP_SUMMARY"
           if [ "${{ steps.parts.outputs.backend }}" = "true" ]; then
-            EXPECTED=$(sha256sum "assets/tictactest-$VERSION.jar" | cut -d' ' -f1)
+            EXPECTED=$(sha256sum "assets/tictactest-$SOURCE_BACKEND.jar" | cut -d' ' -f1)
             COMMAND_ID=$(aws ssm send-command --instance-ids "$INSTANCE_ID" --document-name AWS-RunShellScript \
-              --comment "checksum after deploy $VERSION" \
+              --comment "checksum after deploy $SOURCE_BACKEND" \
               --parameters 'commands=["sha256sum /opt/tictactest/current.jar"]' \
               --query Command.CommandId --output text)
             aws ssm wait command-executed --command-id "$COMMAND_ID" --instance-id "$INSTANCE_ID"
@@ -431,14 +499,14 @@ jobs:
             echo "jar, release asset:  $EXPECTED"
             echo "jar, on instance:    $ACTUAL"
             if [ "$EXPECTED" != "$ACTUAL" ]; then
-              echo "::error::The jar on the instance is not the jar of release v$VERSION."
+              echo "::error::The jar on the instance is not the jar of release v$SOURCE_BACKEND."
               exit 1
             fi
-            echo "- jar SHA-256 on the instance = release asset v$VERSION: \`$ACTUAL\`" >> "$GITHUB_STEP_SUMMARY"
+            echo "- jar SHA-256 on the instance = release asset v$SOURCE_BACKEND: \`$ACTUAL\`" >> "$GITHUB_STEP_SUMMARY"
           fi
           if [ "${{ steps.parts.outputs.frontend }}" = "true" ]; then
             bash scripts/compare-frontend.sh site "$FRONTEND_URL"
-            echo "- frontend: every served file (except config.js) = file in the archive of v$VERSION" >> "$GITHUB_STEP_SUMMARY"
+            echo "- frontend: every served file (except config.js) = file in the archive of v${{ steps.source.outputs.frontend }}" >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Summary
@@ -447,6 +515,7 @@ jobs:
           {
             echo "### Deploy v$VERSION to $TARGET_ENVIRONMENT"
             echo "- before: backend ${{ steps.running.outputs.backend }}, frontend ${{ steps.running.outputs.frontend }}"
+            echo "- files from: backend release v${{ steps.source.outputs.backend }}, frontend release v${{ steps.source.outputs.frontend }}"
             echo "- deployed: backend ${{ steps.parts.outputs.backend }}, frontend ${{ steps.parts.outputs.frontend }}"
             echo "- expected afterwards: backend ${{ steps.parts.outputs.expected_backend }}, frontend ${{ steps.parts.outputs.expected_frontend }}"
             echo "- result: ${{ job.status }}"
