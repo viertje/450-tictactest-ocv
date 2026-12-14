@@ -53,7 +53,7 @@ Die Testziele sind nummeriert, damit die Testfälle in Abschnitt 7 darauf verwei
 | TZ-07 | Die Kernfunktionen bleiben bei Änderungen stabil (Regression), da die Testsuite jederzeit wiederholbar ist. |
 | TZ-08 | Die textuelle Darstellung des Bretts (`toString`) zeigt für jedes Feld den korrekten Inhalt. |
 | TZ-09 | Der `PerfectPlayer` verliert nie, gewinnt sofort, wenn möglich, und blockiert sonst einen drohenden Gewinn des Gegners. |
-| TZ-10 | Der `HumanPlayer` bleibt bei Fehleingaben (Text, leere Zeile, Zahl ausser Bereich, Steuerzeichen) handlungsfähig und fragt erneut. |
+| TZ-10 | Der `HumanPlayer` bleibt bei Fehleingaben (Text, leere Zeile, Zahl, die kein gültiger `int` ist, Steuerzeichen) handlungsfähig und fragt erneut. Eine gültige Zahl ausserhalb von 0 bis 8 oder ein besetztes Feld beendet die Partie bewusst (TZ-04). |
 | TZ-11 | Architekturregeln bleiben eingehalten: Alle Klassen im Paket `players` implementieren `TicTacToePlayer`, und nur der `HumanPlayer` liest von `System.in`. |
 | TZ-R01 | Ein Release ist nachvollziehbar: Der Tag liegt auf einem geprüften Stand (`main` oder `hotfix-*`), der Changelog beschreibt ihn, und die Versionsnummer folgt SemVer. |
 | TZ-S01 | Nach einem Deployment meldet das Backend (Versionsabfrage) genau die deployte Version. *(Smoke-Test)* |
@@ -64,7 +64,7 @@ Die Testziele sind nummeriert, damit die Testfälle in Abschnitt 7 darauf verwei
 | TZ-U03 | Auf staging ist der STAGING-Hinweis sichtbar. *(Umgebungsprüfung)* |
 | TZ-U04 | Auf prod ist kein staging-Hinweis sichtbar. *(Umgebungsprüfung)* |
 | TZ-U05 | Auf prod gibt es keine Debug-Ausgaben und keine internen Informationen (Stacktraces, Quellcode-Stellen, Serverpfade, lokale Adressen). *(Umgebungsprüfung)* |
-| TZ-A01 | Ein Release erfüllt auf staging die Testfälle der Abnahme-Testsuite (Spielregeln im Frontend, Darstellung und Bedienbarkeit im Browser). Die Testfälle werden in Auftrag 450-2 festgelegt. |
+| TZ-A01 | Ein Release erfüllt auf staging die Testfälle der Abnahme-Testsuite (Spielregeln im Frontend, Darstellung und Bedienbarkeit im Browser). Die Testfälle stehen in Abschnitt 14. |
 | TZ-V01 | Spielerinnen und Spieler verstehen die Bedienung und können das Spiel so verwenden, wie es gedacht ist. *(Validierung, Abschnitt 11)* |
 | TZ-N01 | prod trägt die geforderte Zahl gleichzeitiger Partien mit der geforderten Antwortzeit (Abschnitt 13, theoretisch). |
 
@@ -784,3 +784,63 @@ ttyd weitere Verbindungen ab; die bestehenden Partien laufen weiter. Wünschensw
 - bestehende Partien bleiben unberührt, die neue Verbindung wird abgewiesen;
 - ein Alarm (📄 CloudWatch), wenn die Grenze oft erreicht wird: ein Zeichen für eine grössere
   Instanz.
+
+---
+
+## 14. Abnahme auf staging
+
+Die Abnahme prüft einen Release auf staging, **bevor** er nach prod darf (Gate G4-2). Sie ergänzt
+die automatischen Gates um das, was kein Test sieht: das Zusammenspiel von Frontend, Web-Konsole und
+Backend im Browser, die Darstellung und die Bedienbarkeit.
+
+### Abnahme-Testsuite
+
+**Auswahl und Begründung.** Die Unit-, Integrations- und E2E-Tests (TF-01 bis TF-22, E2E-01 bis
+E2E-08) prüfen die Spiellogik gründlich, aber gegen Klassen, nicht gegen das ausgelieferte
+Produkt. Die Smoke-Tests prüfen, dass etwas antwortet, nicht dass ein Spiel gespielt werden kann.
+Für das Frontend gibt es keine automatischen Tests. Die Abnahmefälle decken deshalb genau
+diese Lücken ab, und sie wiederholen die Logiktests nicht:
+
+| Lücke der automatischen Tests | Abnahmefälle |
+|---|---|
+| Was ein Mensch im Browser sieht (Banner, Regeln, Versionen, Darstellung) | AB-01 bis AB-03, AB-11 |
+| Das Terminal startet wirklich ein Spiel (nicht nur: der Webserver antwortet) | AB-04, AB-05 |
+| Ein ganzer Spielablauf über Frontend, Konsole und Backend | AB-06 |
+| Verhalten bei Fehleingaben, wie auf der Seite beschrieben | AB-07, AB-08 |
+| Bedienung (Neues Spiel, mehrere Partien gleichzeitig) | AB-09, AB-10 |
+
+Wenige Fälle genügen, weil die Logik schon abgesichert ist; der Aufwand liegt bei etwa 15 Minuten.
+Der Computergegner (`GreedyPlayer`) wählt immer das erste freie Feld. Deshalb sind die
+erwarteten Ergebnisse vorhersagbar.
+
+| ID | Testziel | Testschritte | Erwartetes Ergebnis |
+|---|---|---|---|
+| AB-01 | TZ-A01, TZ-U03 | Seite von staging im Browser öffnen | Oben der Hinweis «STAGING – Testumgebung, nicht das echte Spiel»; Seitentitel «TicTacTest (Cloud-Version)» |
+| AB-02 | TZ-A01 | Abschnitt «Spielregeln» lesen | Fünf Regeln sichtbar und lesbar: Spielerfarben, Feldnummern 0 bis 8, Eingabe, Gewinn, Ende bei ungültigem Feld |
+| AB-03 | TZ-S01, TZ-S02 | Fusszeile ansehen | «Backend: X.Y.Z» und «Frontend: X.Y.Z» mit der Version des Releases; weder «…» noch «nicht verfügbar» |
+| AB-04 | TZ-A01, TZ-08 | Seite neu laden, auf das Terminal warten | Innert 5 Sekunden erscheint im Rahmen «Willkommen bei TicTacTest!», das Brett mit den Feldnummern 0 bis 8 und die Aufforderung «where to to put the next CROSS? (0-8):» |
+| AB-05 | TZ-06 | `4` eingeben, Enter | X steht auf Feld 4, der Computer hat O auf Feld 0 gesetzt, das Brett wird neu angezeigt |
+| AB-06 | TZ-01, TZ-05 | Neue Partie, nacheinander `4`, `2`, `6` eingeben | Der Computer spielt Feld 0 und danach Feld 1; nach `6` steht X auf 2, 4, 6 und «...and the winner is: CROSS» erscheint |
+| AB-07 | TZ-10 | Neue Partie, `abc` eingeben | Meldung «'abc' is not a valid number -- please enter a value between 0 and 8.» und erneute Aufforderung; die Partie läuft weiter |
+| AB-08 | TZ-04 | Neue Partie, `4`, danach nochmals `4` eingeben | Die Partie endet mit der Meldung «cannot play to position 4», wie in den Spielregeln beschrieben |
+| AB-09 | TZ-A01 | Nach Spielende «Neues Spiel» klicken | Das Terminal startet eine neue Partie mit leerem Brett (Begrüssung und Feldnummern) |
+| AB-10 | TZ-A01, TZ-N01 (Stichprobe) | Die Seite in einem zweiten Browser-Tab öffnen, in beiden Tabs spielen | Zwei unabhängige Partien, keine beeinflusst die andere |
+| AB-11 | TZ-A01, TZ-V01 | Browserfenster auf Smartphone-Breite (etwa 390 Pixel) verkleinern | Kein waagrechtes Scrollen, Regeln lesbar, Terminal bedienbar |
+
+**Grenzen:** Alle Fälle laufen von Hand. Die Fälle prüfen nicht, wie sich das Spiel unter Last verhält (Abschnitt 13)
+und nicht, wie die Seite in verschiedenen Browsern aussieht (Abnahme in einem Browser, aktuelle
+Version; Firefox und Safari bleiben unbeachtet).
+
+### Ablage der Protokolle und Ablauf
+
+- **Ort:** `docs/abnahme/<Version>.md` (z. B. `docs/abnahme/1.2.0.md`), Vorlage
+  `docs/abnahme/TEMPLATE.md`. Das Protokoll liegt auf `main`; die Pipeline liest es dort
+  (`scripts/check-release-protocol.sh`) und blockiert prod, wenn der Entscheid nicht
+  «freigegeben» oder «freigegeben mit Auflagen» lautet.
+- **Ablauf:** Release ist auf staging und alle automatischen Gates sind grün (G1 bis G3). Dann:
+  Entwurf des Protokolls aus der Vorlage, Abnahmefälle in genau dieser Reihenfolge durchführen,
+  Ergebnis pro Fall eintragen, Fehler einstufen (Abschnitt 10), Entscheid mit Begründung,
+  Protokoll per Pull Request nach `main`. Erst danach lässt sich die Promotion starten.
+- **Nur ein Abnahmeprotokoll pro Version.** Wird die Abnahme wiederholt (z. B. nach Ablauf von
+  7 Tagen), wird dasselbe Protokoll ergänzt: neues Abnahmedatum, die Abnahme der früheren Läufe
+  bleibt in der Git-Historie.
